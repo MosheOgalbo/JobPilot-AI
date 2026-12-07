@@ -21,5 +21,16 @@
   "clarify.ask_location": "Which city or region should I use?",
   "summary.fit": "Fit for {company}: {met} requirements are covered.",
   "summary.gaps": "{count} skill gaps. The estimate is about {hours} hours.",
-  "draft.created": "Draft created for {company} (not sent)."
+  "draft.created": "Draft created for {company} (not sent).",
+  "clarify.question": "What should I do: look for a job, check skill gaps, find links, or draft a note to a person?",
+  "limit.model_calls": "I reached the model-call limit for this request.",
+  "limit.deadline": "This request ran out of time.",
+  "limit.cost": "I reached the cost limit for this request.",
+  "limit.provider": "The model provider is unavailable right now. Try again in a moment.",
+  "status.limit_done": "Completed so far: {done}.",
+  "status.no_jobs": "I found no openings. Paste a job description and I will use that.",
+  "status.partial_search": "Search did not return links. {notice}",
+  "status.links": "I kept {count} links that answered.",
+  "status.cancelled": "Stopped. Nothing was saved.",
+  "approval.rejected": "The action was rejected. Nothing was written."
 }

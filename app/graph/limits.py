@@ -1,0 +1,41 @@
+"""Stop a run when calls, time, or cost pass the settings. The answer stays translated."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+
+from app.graph.state import JobPilotState
+from app.i18n.catalog import Lang, t
+from app.settings import Settings
+
+Clock = Callable[[], float]
+
+
+def limit_reason(state: JobPilotState, settings: Settings, clock: Clock = time.monotonic) -> str | None:
+    """Return the limit that is already used up, before the next model call."""
+    if state.get("limit_hit"):
+        return str(state["limit_hit"])
+    # הקריאה הבאה הייתה עוברת את המונה
+    if int(state.get("model_calls") or 0) >= settings.max_model_calls:
+        return "model_calls"
+    started = state.get("started_at")
+    if isinstance(started, (int, float)) and clock() - float(started) >= settings.request_deadline_seconds:
+        return "deadline"
+    if float(state.get("cost_usd") or 0) >= settings.max_cost_per_run_usd:
+        return "cost"
+    return None
+
+
+def limit_update(state: JobPilotState, reason: str) -> dict[str, object]:
+    """A translated stop, plus the steps that already finished."""
+    lang = _lang(state)
+    done = ", ".join(str(item) for item in state.get("completed") or []) or "-"
+    # שתי שורות קטלוג: הסיבה, ואז מה כבר הושלם
+    answer = f"{t(f'limit.{reason}', lang)} {t('status.limit_done', lang, done=done)}"
+    return {"limit_hit": reason, "answer": answer, "errors": [reason]}
+
+
+def _lang(state: JobPilotState) -> Lang:
+    """Catalog language. Unknown values fall back to English."""
+    return "he" if state.get("language") == "he" else "en"

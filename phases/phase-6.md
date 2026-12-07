@@ -63,8 +63,8 @@ No key → `offline:demo`; Greenhouse down → fixtures/paste; search down → p
 (a) supervisor + clarify; (b) apply_flow up to `select_job`; (c) writer/critic loop + escalate; (d) approve_draft + write actions; (e) skills_flow; (f) links_flow; (g) people_flow.
 
 ## Checklist
-- [ ] `graph/state.py`, `routing.py`, `checkpointer.py`, `limits.py`, nodes, subgraphs, `builder.py`, `approved_write_call`.
-- [ ] Graph tests for each step above, plus the injection fixture (`tests/graph/test_injection.py`).
+- [x] `graph/state.py`, `routing.py`, `checkpointer.py`, `limits.py`, nodes, subgraphs, `builder.py`, `approved_write_call`.
+- [x] Graph tests for each step above, plus the injection fixture (`tests/graph/test_injection.py`).
 
 ## Acceptance
 Graph tests prove: intent routing; clarify on low confidence; **no WRITE before approval; reject writes nothing; approve writes exactly once; Critic loop ends after 2 rewrites then escalates; injection fixture cannot trigger a tool; restart + resume works from the SQLite checkpoint.**

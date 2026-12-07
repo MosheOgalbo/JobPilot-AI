@@ -1,0 +1,43 @@
+"""Shared graph state. List fields that several nodes append use a reducer."""
+
+from __future__ import annotations
+
+import operator
+from typing import Annotated, Any
+
+from langchain_core.messages import AnyMessage
+from langgraph.graph.message import add_messages
+from typing_extensions import TypedDict
+
+
+class JobPilotState(TypedDict, total=False):
+    """One conversation. A node returns only the keys it changes."""
+
+    # היסטוריה. add_messages מצרף הודעות במקום לדרוס
+    messages: Annotated[list[AnyMessage], add_messages]
+    language: str
+    intent: dict[str, Any] | None
+    profile_id: str
+    # רשימות שכמה צמתים כותבים. תת-גרף מוחזר עטוף כדי שלא יוכפלו
+    jobs: Annotated[list[dict[str, Any]], operator.add]
+    job_fits: Annotated[list[dict[str, Any]], operator.add]
+    selected_job_id: str
+    draft: dict[str, Any] | None
+    critic_report: dict[str, Any] | None
+    rewrite_count: int
+    skill_plan: dict[str, Any] | None
+    links: Annotated[list[dict[str, Any]], operator.add]
+    outreach: dict[str, Any] | None
+    nlp_results: Annotated[list[dict[str, Any]], operator.add]
+    approvals: Annotated[list[dict[str, Any]], operator.add]
+    errors: Annotated[list[str], operator.add]
+    run_id: str
+    thread_id: str
+    answer: str
+    limit_hit: str
+    completed: Annotated[list[str], operator.add]
+    model_calls: int
+    cost_usd: float
+    started_at: float
+    intent_threshold: float
+    max_rewrites: int

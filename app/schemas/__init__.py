@@ -8,8 +8,9 @@ from app.schemas.hebrew_nlp import HebrewNlpResult, NlpEntity
 from app.schemas.intent import Intent
 from app.schemas.job_fit import JobFit, RequirementFit
 from app.schemas.job_posting import JobPosting
+from app.schemas.link_result import LinkResult
 from app.schemas.outreach_draft import OutreachDraft
-from app.schemas.skill_gap_plan import SkillGap, SkillGapPlan
+from app.schemas.skill_gap_plan import SkillGap, SkillGapPlan, SkillResource
 
 __all__ = [
     "ApplicationDraft",
@@ -23,10 +24,12 @@ __all__ = [
     "Intent",
     "JobFit",
     "JobPosting",
+    "LinkResult",
     "NlpEntity",
     "OutreachDraft",
     "PendingWrite",
     "RequirementFit",
     "SkillGap",
     "SkillGapPlan",
+    "SkillResource",
 ]

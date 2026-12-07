@@ -21,5 +21,16 @@
   "clarify.ask_location": "באיזו עיר או אזור לחפש?",
   "summary.fit": "התאמה ל-{company}: {met} דרישות מכוסות.",
   "summary.gaps": "יש {count} פערי מיומנות. ההערכה היא כ-{hours} שעות.",
-  "draft.created": "נוצרה טיוטה עבור {company} (לא נשלחה)."
+  "draft.created": "נוצרה טיוטה עבור {company} (לא נשלחה).",
+  "clarify.question": "מה לעשות: לחפש משרה, לבדוק פערי מיומנות, למצוא קישורים, או לנסח פנייה לאדם?",
+  "limit.model_calls": "הגעתי למכסת הקריאות למודל בבקשה הזו.",
+  "limit.deadline": "נגמר הזמן שהוקצב לבקשה הזו.",
+  "limit.cost": "הגעתי לתקרת העלות של הבקשה הזו.",
+  "limit.provider": "ספק המודל לא זמין כרגע. אפשר לנסות שוב בעוד רגע.",
+  "status.limit_done": "מה שהושלם עד כאן: {done}.",
+  "status.no_jobs": "לא מצאתי משרות. אפשר להדביק תיאור משרה ואעבוד איתו.",
+  "status.partial_search": "החיפוש לא החזיר קישורים. {notice}",
+  "status.links": "שמרתי {count} קישורים שענו.",
+  "status.cancelled": "עצרתי. לא נשמר דבר.",
+  "approval.rejected": "הפעולה נדחתה. לא נכתב דבר."
 }

@@ -1,0 +1,130 @@
+"""Apply flow interrupts: select, critic cap, approve once, reject never writes."""
+
+from __future__ import annotations
+
+from tests.graph.support import critic, deps_for, draft, fit, intent, run
+
+
+def _card(step: dict[str, object]) -> dict[str, object]:
+    """The value the graph paused with."""
+    interrupts = step["__interrupt__"]
+    return interrupts[0].value  # type: ignore[index]
+
+
+def test_apply_pauses_before_any_write_and_approve_writes_once() -> None:
+    """No write tool runs before the card. Approve runs each write one time."""
+    import asyncio
+
+    from langchain_core.messages import HumanMessage
+    from langgraph.types import Command
+
+    from app.graph.builder import build_graph
+
+    ports, writers = deps_for(intent("apply"), fit(), draft(), critic(True))
+    graph = build_graph(ports)
+    config = {"configurable": {"thread_id": "apply-once"}}
+
+    async def _go() -> None:
+        paused = await graph.ainvoke({"messages": [HumanMessage("Find a backend job")]}, config)
+        assert _card(paused)["type"] == "select_job"
+        assert writers["gmail_create_draft"].calls == []
+        pending = await graph.ainvoke(Command(resume={"type": "select", "job_id": "1001"}), config)
+        assert _card(pending)["type"] == "approve_draft"
+        assert [item["tool"] for item in _card(pending)["writes"]] == ["gmail_create_draft", "tracker_upsert"]
+        assert writers["gmail_create_draft"].calls == []
+        assert writers["tracker_upsert"].calls == []
+        done = await graph.ainvoke(Command(resume={"type": "approve"}), config)
+        assert done["answer"] == "Draft created for Northwind (not sent)."
+        assert len(writers["gmail_create_draft"].calls) == 1
+        assert len(writers["tracker_upsert"].calls) == 1
+        assert "approval_id" in writers["gmail_create_draft"].calls[0]
+
+    asyncio.run(_go())
+
+
+def test_reject_writes_nothing() -> None:
+    """A rejection is audited and neither write tool is called."""
+    ports, writers = deps_for(intent("apply"), fit(), draft(), critic(True))
+    _paused, _picked, done = run(
+        ports,
+        "Find a backend job",
+        {"type": "select", "job_id": "1001"},
+        {"type": "reject"},
+    )
+    assert writers["gmail_create_draft"].calls == []
+    assert writers["tracker_upsert"].calls == []
+    assert done["answer"] == "The action was rejected. Nothing was written."
+    assert [event.outcome for event in ports.approval_store().events] == ["refused", "refused"]
+
+
+def test_edit_is_revalidated_before_the_token() -> None:
+    """The edited subject is what the tool receives, not the original draft."""
+    ports, writers = deps_for(intent("apply"), fit(), draft(), critic(True))
+    edited = {
+        "gmail_create_draft": {
+            "subject": "Edited subject",
+            "body": "Edited body text.",
+            "to": "",
+        },
+        "tracker_upsert": {
+            "job_id": "1001",
+            "company": "Northwind",
+            "title": "Backend engineer",
+            "status": "draft_created",
+            "draft_ref": "",
+        },
+    }
+    run(
+        ports,
+        "Find a backend job",
+        {"type": "select", "job_id": "1001"},
+        {"type": "edit", "args": edited},
+    )
+    assert writers["gmail_create_draft"].calls[0]["subject"] == "Edited subject"
+    assert len(writers["gmail_create_draft"].calls) == 1
+
+
+def test_critic_escalates_after_two_rewrites() -> None:
+    """Three failed reviews stop the loop. Cancel still writes nothing."""
+    ports, writers = deps_for(
+        intent("apply"),
+        fit(),
+        draft(),
+        critic(False, "unsupported"),
+        draft(),
+        critic(False, "unsupported"),
+        draft(),
+        critic(False, "unsupported"),
+    )
+    steps = run(ports, "Find a backend job", {"type": "select", "job_id": "1001"}, {"type": "cancel"})
+    assert _card(steps[1])["type"] == "escalate"
+    assert steps[2]["rewrite_count"] == 2
+    assert writers["gmail_create_draft"].calls == []
+    assert steps[2]["answer"] == "Stopped. Nothing was saved."
+
+
+def test_low_confidence_asks_before_a_flow() -> None:
+    """The first pause is a question. The second intent is what gets routed."""
+    ports, writers = deps_for(intent("apply", 0.2), intent("links", 0.9))
+    paused, done = run(ports, "hmm", "find links about FastAPI")
+    assert _card(paused)["type"] == "clarify"
+    assert writers["gmail_create_draft"].calls == []
+    assert "Search did not return links" in done["answer"]
+
+
+def test_scripted_apply_transcript(capsys: object) -> None:
+    """Print one apply conversation, including both interrupts."""
+    ports, _writers = deps_for(intent("apply"), fit(), draft(), critic(True))
+    paused, picked, done = run(
+        ports,
+        "Find a backend job",
+        {"type": "select", "job_id": "1001"},
+        {"type": "approve"},
+    )
+    print("user: Find a backend job")
+    print("interrupt:", _card(paused))
+    print("resume: select 1001")
+    print("interrupt:", _card(picked))
+    print("resume: approve")
+    print("answer:", done["answer"])
+    assert "Draft created for Northwind" in done["answer"]
