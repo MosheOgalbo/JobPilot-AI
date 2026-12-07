@@ -105,6 +105,10 @@ def test_fixture_jobs_cover_hebrew_and_english() -> None:
     assert "<<<UNTRUSTED" in str(english)
     assert missing["ok"] is False
     assert "Paste the job description" in str(missing["ask"])
+    civil = list_openings("civil-service", settings)
+    assert civil["ok"] is True
+    assert any(job["job_id"] == "146742" for job in civil["jobs"])
+    assert "נציבות שירות המדינה" in str(civil)
 
 
 def test_parser_asks_when_the_posting_is_incomplete() -> None:
