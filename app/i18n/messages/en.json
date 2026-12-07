@@ -28,6 +28,7 @@
   "ui.title": "JobPilot",
   "ui.placeholder": "What should I look for or draft?",
   "ui.send": "Send",
+  "ui.answer": "Answer",
   "ui.edit": "Edit",
   "ui.language": "עברית",
   "ui.new_chat": "New chat",

@@ -13,12 +13,13 @@ let lang = localStorage.getItem("jobpilot-lang") || "he";
 let catalog = {};
 let threadId = localStorage.getItem("jobpilot-thread");
 let waiting = false;
+let pending = null;
 
 function applyLanguage() {
   page.lang = lang;
   page.dir = lang === "he" ? "rtl" : "ltr";
   title.textContent = text("ui.title");
-  message.placeholder = text("ui.placeholder");
+  message.placeholder = pending && pending.question ? pending.question : text("ui.placeholder");
   send.textContent = text("ui.send");
   languageButton.textContent = text("ui.language");
   freshButton.textContent = text("ui.new_chat");
@@ -80,7 +81,10 @@ async function restoreThread() {
   (data.messages || []).forEach((item) => {
     addBubble(item.role === "user" ? "user" : "assistant", item.content);
   });
-  if (data.pending) showCard(data.pending);
+  if (data.pending) {
+    if (data.pending.question) addBubble("assistant", data.pending.question);
+    showCard(data.pending);
+  }
   showMemory(data.user_memory || []);
 }
 
@@ -102,10 +106,12 @@ function addStep(label) {
 }
 
 function showCard(data) {
+  pending = data;
   card.hidden = false;
   card.innerHTML = "";
   const heading = document.createElement("h2");
   heading.textContent = data.question || text("approval.title");
+  if (data.question) message.placeholder = data.question;
   card.append(heading);
   (data.actions || []).forEach((action) => {
     const row = document.createElement("p");
@@ -149,20 +155,37 @@ function labelFor(kind) {
   if (kind === "approve" || kind === "select") return text("approval.approve");
   if (kind === "reject" || kind === "cancel") return text("approval.reject");
   if (kind === "edit") return text("ui.edit");
-  if (kind === "answer") return text("ui.send");
+  if (kind === "answer") return text("ui.answer");
   return kind;
 }
 
 function hideCard() {
+  pending = null;
   card.hidden = true;
   card.innerHTML = "";
+  message.placeholder = text("ui.placeholder");
   message.focus();
 }
 
+async function answerQuestion() {
+  const content = message.value.trim();
+  if (waiting || !content || !threadId) {
+    message.focus();
+    return;
+  }
+  message.value = "";
+  addBubble("user", content);
+  hideCard();
+  await post(`/api/threads/${threadId}/resume`, { decision: { type: "answer", value: content } });
+}
+
 async function choose(kind, data) {
+  if (kind === "answer") {
+    await answerQuestion();
+    return;
+  }
   const decision = { type: kind };
   if (kind === "select" && data.jobs && data.jobs[0]) decision.job_id = data.jobs[0].job_id;
-  if (kind === "answer") decision.value = message.value.trim();
   if (kind === "edit") {
     const subject = window.prompt(text("ui.edit"), "");
     if (!subject) return;
@@ -174,6 +197,10 @@ async function choose(kind, data) {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (pending && pending.type === "clarify") {
+    await answerQuestion();
+    return;
+  }
   const content = message.value.trim();
   if (!content || waiting) return;
   message.value = "";
@@ -228,7 +255,10 @@ async function readStream(response) {
       }
       if (parsed.event === "step") addStep(parsed.data.label || parsed.data.node);
       if (parsed.event === "token") answer = parsed.data.text;
-      if (parsed.event === "interrupt") showCard(parsed.data);
+      if (parsed.event === "interrupt") {
+        if (parsed.data.question) addBubble("assistant", parsed.data.question);
+        showCard(parsed.data);
+      }
       if (parsed.event === "done") answer = parsed.data.answer || answer;
       if (parsed.event === "error") addBubble("assistant", parsed.data.message || text("error.internal"));
     });
