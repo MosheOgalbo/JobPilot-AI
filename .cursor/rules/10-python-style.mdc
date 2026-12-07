@@ -1,0 +1,13 @@
+---
+description: Python style for JobPilot code.
+globs: ["app/**/*.py", "scripts/**/*.py", "evals/**/*.py", "tests/**/*.py"]
+alwaysApply: false
+---
+- Python 3.11+, full type hints (`mypy --strict` clean for `app/`), `from __future__ import annotations` is allowed.
+- One function = one job (aim for < 25 lines). Extract helpers instead of nesting.
+- Docstring on every public function/class (English, one-line summary + args/returns when not obvious).
+- Hebrew comments line by line explaining WHY and WHAT; identifiers stay English.
+- Pydantic v2 models for every structured output; `SecretStr` for secrets.
+- No bare `except:`; catch specific errors and raise classes from `app/errors.py`.
+- No `print` in `app/` (use logging); `print` is fine in `scripts/` demos.
+- Format/lint: `ruff format` + `ruff check`; imports sorted by ruff.

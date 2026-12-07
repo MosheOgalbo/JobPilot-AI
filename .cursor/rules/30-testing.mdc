@@ -1,0 +1,14 @@
+---
+description: How tests are written in this project (mirrors the course).
+globs: ["tests/**/*.py", "evals/**/*.py"]
+alwaysApply: false
+---
+- Model double: `tests/scripted_model.py::ScriptedChatModel` (fixed replies, counts calls, `bind_tools` returns self). It is NOT AI.
+- `tests/conftest.py` has autouse fixtures: reset demo state, `RECORD_RUNS=false`, clear `get_settings` cache, offline env.
+- Layers: `tests/unit` (pure functions, settings, i18n, nlp, guardrails), `tests/graph` (real graph + scripted model),
+  `tests/api` (FastAPI TestClient), `tests/integration` (Docker Postgres + real MCP stdio subprocess, marker `integration`).
+- Must-have proofs: write tool not executed before approval; reject never writes; approve writes exactly once;
+  fallback model used after primary failures; route_after_critic stops after 2 rewrites; no `send` tool exists.
+- Evals: `evals/run.py` uses `langsmith.evaluate`; with no LANGSMITH_API_KEY it runs locally with `upload_results=False`.
+- Reference doubles and tests: `examples/fakes.py`, `examples/tests/test_examples.py`. Skills: `write-tests-with-fake-model`, `run-evals`.
+- Never assert on live-model wording. Never require network in non-integration tests.

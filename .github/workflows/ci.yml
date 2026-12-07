@@ -1,0 +1,30 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_DB: jobpilot, POSTGRES_USER: jobpilot, POSTGRES_PASSWORD: ci-only }
+        ports: ["15432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U jobpilot -d jobpilot" --health-interval 2s --health-timeout 3s --health-retries 15
+    env:
+      MODEL_NAME: offline:demo               # CI never needs an API key
+      FALLBACK_ENABLED: "false"
+      LANGSMITH_TRACING: "false"
+      APPROVAL_SECRET: ci-only-secret-not-for-prod
+      DATABASE_URL: postgresql+psycopg://jobpilot:ci-only@127.0.0.1:15432/jobpilot
+      JOBS_SOURCE: fixtures
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m pytest -q examples/tests        # reference examples stay green
+      - run: ruff format --check . && ruff check .
+      - run: mypy app
+      - run: python -m pytest -q                      # unit + graph + api + integration
+      - run: python -m scripts.smoke_e2e
+      - run: python -m evals.run                      # offline regression gate (no upload)

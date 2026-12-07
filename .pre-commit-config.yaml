@@ -1,0 +1,26 @@
+# חומרי הקורס לא עוברים hooks (הפניה בלבד)
+exclude: ^course-reference/
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6           # נבדק מול GitHub tags 2026-12-07
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v2.4.1
+    hooks:
+      - id: mypy
+        files: ^app/
+        additional_dependencies: [pydantic, pydantic-settings, types-requests]
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1           # blocks committed secrets
+    hooks:
+      - id: gitleaks
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+      - id: detect-private-key
+      - id: end-of-file-fixer
+      - id: trailing-whitespace

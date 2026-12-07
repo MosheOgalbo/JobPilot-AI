@@ -1,0 +1,11 @@
+---
+description: Hebrew + English support rules.
+globs: ["app/i18n/**", "app/api/**", "app/prompts/**", "app/nlp/**", "app/graph/**"]
+alwaysApply: false
+---
+- Every user-visible string is a key in BOTH `app/i18n/he.json` and `en.json`; a test fails if the key sets differ.
+- Language is resolved by `i18n.resolve_language(request_lang, text, default)`: explicit > detected > DEFAULT_LANGUAGE.
+- Prompts: `app/prompts/<version>/<name>.<lang>.md`; the system prompt always ends with "Answer in {language}".
+- The frontend sets `dir="rtl"` for Hebrew and uses logical CSS properties (margin-inline-start etc.) so it flips cleanly.
+- Hebrew text goes through `nlp.hebrew_nlp.analyze` before RAG indexing and skill-gap comparison (lemma-based matching).
+- Keep English tech terms (Python, Docker) inside Hebrew sentences untouched; never translate identifiers or evidence ids.

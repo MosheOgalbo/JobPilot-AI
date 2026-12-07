@@ -1,0 +1,11 @@
+# סודות ומפתחות - לעולם לא עולים ל-Git
+.env
+secrets/
+# נתוני ריצה מקומיים (DB, Chroma, טיוטות, לוגים)
+data/runtime/
+# סביבה וירטואלית וקאש
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

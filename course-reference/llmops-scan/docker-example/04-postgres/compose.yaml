@@ -1,0 +1,21 @@
+name: classroom-postgres
+
+services:
+  db:
+    build: .
+    environment:
+      POSTGRES_DB: classroom
+      POSTGRES_USER: student
+      POSTGRES_PASSWORD: classroom
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "student", "-d", "classroom"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  db-data:

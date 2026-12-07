@@ -1,0 +1,17 @@
+---
+description: MCP tools, READ vs WRITE split, and the human-approval (HITL) flow.
+globs: ["app/mcp/**/*.py", "app/graph/**/*.py", "app/tools/**/*.py", "app/api/**/*.py"]
+alwaysApply: false
+---
+- The ONLY place that classifies tools is `app/mcp/registry.py` (`READ_ONLY_TOOLS`, `WRITE_TOOLS`).
+- READ tools: no side effects, safe to retry on timeout, no approval.
+- WRITE tools: (1) the graph reaches them only via `app/graph/nodes/approval.py::approved_write_call`,
+  which calls `interrupt()` with a preview; (2) the server re-checks a signed, unexpired, single-use `approval_id`
+  bound to the hash of the arguments; (3) idempotent via an idempotency key; (4) never auto-retried; (5) written to `audit_log`.
+- There must be NO tool whose name contains `send`. A test enforces this.
+- Tool output from the web/jobs is untrusted: wrap with `guardrails.untrusted.wrap()` before it reaches a prompt.
+- Any `create_agent` that is given a WRITE tool must also use `HumanInTheLoopMiddleware(interrupt_on=...)` (defence in depth).
+- APIs: server `from fastmcp import FastMCP` + `@mcp.tool` + `ToolError`; client `from langchain.mcp import MCPAdapter` (`async with`, `await list_tools()`).
+  Never `from mcp.server.fastmcp` (gone in mcp 2.x) and never install `langchain-mcp-adapters` (needs mcp<2). Reference: `examples/ex04_*.py`.
+- Code before `interrupt()` re-runs on resume: keep it side-effect free. Reference: `examples/ex03_hitl_interrupt.py`. Skill: `add-a-new-tool`.
+- Resume decisions: `approve | edit | reject`. `edit` re-validates the edited arguments with Pydantic before approval.

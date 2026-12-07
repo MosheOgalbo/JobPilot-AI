@@ -1,0 +1,28 @@
+# Pilot database only: one small Postgres, one volume, one healthcheck. (Pattern: llmops-scan/docker-example/04-postgres/compose.yaml)
+name: jobpilot
+
+services:
+  db:
+    image: postgres:16-alpine            # קטן וקל; מספיק לפיילוט עם כמה מאות שורות
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-jobpilot}
+      POSTGRES_USER: ${POSTGRES_USER:-jobpilot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-15432}:5432"   # מאזין רק ל-localhost
+    volumes:
+      - db-data:/var/lib/postgresql/data                # הנתונים שורדים הפעלה מחדש
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro   # סכמה, רץ פעם אחת ביצירת ה-volume
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "${POSTGRES_USER:-jobpilot}", "-d", "${POSTGRES_DB:-jobpilot}"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 256m                   # פיילוט: אין צורך ביותר
+
+volumes:
+  db-data:

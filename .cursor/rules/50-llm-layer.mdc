@@ -1,0 +1,16 @@
+---
+description: Model factory, AI connection layer, retry and fallback.
+globs: ["app/llm/**/*.py"]
+alwaysApply: false
+---
+- `factory.py` is the ONLY module that imports provider SDKs / calls `init_chat_model`. Signature: `create_model(settings, role)`.
+- `provider.py` owns retry, fallback, provider-error translation and telemetry. Nodes never catch provider exceptions.
+- Order: retry the primary (MODEL_MAX_RETRIES) -> then fallback chain (FALLBACK_MODEL_NAMES) -> then raise ProviderUnavailableError.
+- Agents (`create_agent`) use middleware; bare runnables use `with_structured_output(...)` on EACH model first,
+  then `.with_retry(...)` and `.with_fallbacks([...])`.
+- Middleware list order: `[ModelFallbackMiddleware(*fallbacks), ModelRetryMiddleware(..., retry_on=should_retry_model, on_failure="error"), telemetry]`.
+  `on_failure="error"` is REQUIRED: the default `"continue"` swallows the error and the fallback never runs.
+- `with_retry(retry_if_exception_type=...)` must list only transient errors (the default retries every Exception, including 401).
+- Tested reference: `examples/ex01_model_factory_fallback.py`.
+- Every switch to a fallback is logged and attached to the LangSmith run as metadata (`model_used`, `fallback_used`, `fallback_reason`).
+- `offline:demo` returns a deterministic stand-in (labelled "not AI"); keys are `SecretStr` and never printed.
