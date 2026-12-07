@@ -51,6 +51,22 @@ def test_claim_without_evidence_is_rejected() -> None:
     assert draft.claims[0].evidence_ids == ["ev-1"]
 
 
+def test_a_web_page_is_not_experience() -> None:
+    """A URL is dropped. A bank id from this run stays. A resource cannot pose as proof."""
+    from app.guardrails.evidence_validator import experience_citations
+    from app.schemas.skill_gap_plan import SkillResource
+
+    kept = experience_citations(
+        ["ev-1", "https://example.com/docs", "www.example.com"],
+        {"ev-1", "https://example.com/docs"},
+    )
+    assert kept == ["ev-1"]
+    resource = SkillResource(url="https://example.com/sql")
+    assert resource.role == "learning"
+    with pytest.raises(ValidationError):
+        SkillResource(url="https://example.com/sql", role="experience")  # type: ignore[arg-type]
+
+
 def test_skill_plan_rejects_zero_hours() -> None:
     """The plan and each gap need a positive hour estimate."""
     with pytest.raises(ValidationError):

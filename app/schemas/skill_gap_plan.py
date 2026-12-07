@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
 class SkillResource(BaseModel):
-    """A learning link that already survived validation."""
+    """A learning link. It never counts as proof of experience."""
 
     url: str = Field(min_length=1)
     title: str = ""
+    role: Literal["learning"] = "learning"
 
 
 class SkillGap(BaseModel):

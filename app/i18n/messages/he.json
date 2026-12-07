@@ -33,6 +33,7 @@
   "status.links": "שמרתי {count} קישורים שענו.",
   "status.evidence": "מצאתי {count} התאמות בבנק הראיות. לא חיפשתי במקור אחר.",
   "status.covered_by_evidence": "בנק הראיות כבר מכסה את זה. לא חיפשתי במקור אחר.",
+  "status.learning_only": "קישור מהרשת הוא חומר ללמידה. הוא לא מוכיח שהעבודה נעשתה.",
   "status.cancelled": "עצרתי. לא נשמר דבר.",
   "approval.rejected": "הפעולה נדחתה. לא נכתב דבר."
 }

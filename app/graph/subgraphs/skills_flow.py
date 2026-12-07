@@ -46,11 +46,14 @@ def skill_planner(state: JobPilotState) -> dict[str, Any]:
     if plan.est_hours <= 0:
         return {**update, "answer": t("status.needs_evidence", language_of(state)), "completed": ["skill_planner"]}
     lang = language_of(state)
+    answer = t("summary.gaps", lang, count=len(plan.gaps), hours=plan.est_hours)
+    if any(gap.resources for gap in plan.gaps):
+        answer = f"{answer} {t('status.learning_only', lang)}"
     return {
         **update,
         "skill_plan": plan.model_dump(),
         "nlp_results": [profile.model_dump()],
-        "answer": t("summary.gaps", lang, count=len(plan.gaps), hours=plan.est_hours),
+        "answer": answer,
         "completed": ["skill_planner"],
     }
 

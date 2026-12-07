@@ -28,3 +28,15 @@ def require_retrieved(cited: list[str], retrieved: set[str]) -> None:
     unknown = unknown_evidence_ids(cited, retrieved)
     if unknown:
         raise UnknownEvidenceError(unknown)
+
+
+def is_web_page(value: str) -> bool:
+    """A web address. It can be study material, and it is not an evidence id."""
+    text = value.strip().lower()
+    return text.startswith("http://") or text.startswith("https://") or text.startswith("www.")
+
+
+def experience_citations(cited: list[str], retrieved: set[str]) -> list[str]:
+    """Bank ids from this run. A web address is dropped even if it was pasted into the set."""
+    # טענת ניסיון חיה רק על מזהה מהבנק. דף רשת לא מוכיח שהעבודה נעשתה
+    return [item for item in cited if item in retrieved and not is_web_page(item)]

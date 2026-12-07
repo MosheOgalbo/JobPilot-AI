@@ -33,6 +33,7 @@
   "status.links": "I kept {count} links that answered.",
   "status.evidence": "Found {count} matches in the evidence bank. No other source was searched.",
   "status.covered_by_evidence": "The evidence bank already covers this. No other source was searched.",
+  "status.learning_only": "A link from the web is study material. It does not prove the work was done.",
   "status.cancelled": "Stopped. Nothing was saved.",
   "approval.rejected": "The action was rejected. Nothing was written."
 }

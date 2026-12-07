@@ -59,6 +59,8 @@ def test_skills_plan_keeps_only_validated_links() -> None:
     resources = done["skill_plan"]["gaps"][0]["resources"]
     assert done["skill_plan"]["est_hours"] > 0
     assert [item["url"] for item in resources] == ["https://example.com/sql"]
+    assert resources[0]["role"] == "learning"
+    assert "does not prove the work was done" in done["answer"]
     assert "Kubernetes" in ports.seen[-1]
     assert web_calls == ["Kubernetes"]
 

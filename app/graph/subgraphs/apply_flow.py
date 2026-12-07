@@ -13,7 +13,7 @@ from app.graph.nodes.approval import approved_write_call, build_preview, rejecti
 from app.graph.nodes.common import ask, deps, language_of
 from app.graph.routing import route_after_critic, route_after_escalate, route_after_select
 from app.graph.state import JobPilotState
-from app.guardrails.evidence_validator import UnknownEvidenceError, require_retrieved
+from app.guardrails.evidence_validator import experience_citations
 from app.guardrails.untrusted import wrap_untrusted
 from app.i18n.catalog import t
 from app.schemas.application_draft import ApplicationDraft
@@ -226,7 +226,7 @@ def _fit_with_known_ids(fit: JobFit, allowed: set[str]) -> dict[str, Any]:
     """Drop citations that were not retrieved. A covered requirement then becomes missing."""
     requirements: list[dict[str, Any]] = []
     for item in fit.requirements:
-        ids = [evidence_id for evidence_id in item.evidence_ids if evidence_id in allowed]
+        ids = experience_citations(item.evidence_ids, allowed)
         status = item.status
         if status in ("met", "partial") and not ids:
             status = "missing"
@@ -238,11 +238,11 @@ def _draft_with_known_ids(draft: ApplicationDraft, allowed: set[str], job_id: st
     """Keep only claims whose ids were retrieved in this run."""
     claims: list[dict[str, Any]] = []
     for claim in draft.claims:
-        try:
-            require_retrieved(claim.evidence_ids, allowed)
-        except UnknownEvidenceError:
+        ids = experience_citations(claim.evidence_ids, allowed)
+        # כתובת אתר לא נשארת בטענה, גם אם המודל הדביק אותה כמזהה
+        if not ids:
             continue
-        claims.append({"sentence": claim.sentence, "evidence_ids": claim.evidence_ids})
+        claims.append({"sentence": claim.sentence, "evidence_ids": ids})
     return {
         "job_id": draft.job_id or job_id,
         "subject": draft.subject,

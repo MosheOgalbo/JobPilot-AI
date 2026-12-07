@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 
 from app.guardrails.evidence_validator import UnknownEvidenceError
-from app.rag.ingest import index_profile
-from app.rag.retriever import require_current_evidence, search_evidence
-from app.rag.store import open_store
+from app.rag.ingest import index_jobs, index_profile
+from app.rag.retriever import require_current_evidence, search_evidence, search_jobs
+from app.rag.store import JOBS_COLLECTION, open_store
 from app.settings import Settings
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -80,3 +80,21 @@ def test_evidence_tool_splits_text_from_ids(tmp_path: Path, monkeypatch: pytest.
     assert result.structured_content["matches"][0]["evidence_id"]
     assert "<<<UNTRUSTED" in str(result.content)
     assert "evidence_id" not in str(result.content)
+
+
+def test_job_postings_are_indexed_apart_from_profile_evidence(tmp_path: Path) -> None:
+    """Civil-service tenders live in their own collection. A second index changes nothing."""
+    settings = _settings(tmp_path)
+    index_profile(settings)
+    first = index_jobs(settings)
+    second = index_jobs(settings)
+    stored = open_store(settings, collection_name=JOBS_COLLECTION).get(include=["metadatas"])
+    metas = stored.get("metadatas") or []
+    assert first == 14
+    assert second == 0
+    assert len(stored.get("ids") or []) == 14
+    assert {str((meta or {}).get("doc_type")) for meta in metas} == {"job"}
+    jobs = search_jobs("מנהל מערכות מידע בבית חולים", settings)
+    assert all(hit.source.startswith("civil-service#") for hit in jobs.hits)
+    evidence = search_evidence("מנהל מערכות מידע בבית חולים", settings)
+    assert all(not hit.source.startswith("civil-service#") for hit in evidence.hits)

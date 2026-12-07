@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from langchain_chroma import Chroma
+
 from app.i18n.language import detect_language
 from app.nlp.hebrew_nlp import analyze
 from app.rag.chunking import Section, load_sections
-from app.rag.store import open_store
+from app.rag.store import JOBS_COLLECTION, open_store
 from app.settings import Settings
+
+_JOBS_FIXTURE = Path(__file__).resolve().parents[2] / "data" / "fixtures" / "jobs" / "civil-service.json"
 
 logger = logging.getLogger("jobpilot.rag")
 
@@ -37,8 +42,16 @@ def evidence_id(source: str, text: str) -> str:
 
 def index_profile(settings: Settings) -> int:
     """Add new chunks and drop stale ones. Return how many rows changed."""
-    chunks = build_chunks(settings)
-    store = open_store(settings)
+    return _sync(open_store(settings), build_chunks(settings), "profile_index")
+
+
+def index_jobs(settings: Settings) -> int:
+    """Index the civil-service fixture into its own collection. A second run changes nothing."""
+    return _sync(open_store(settings, collection_name=JOBS_COLLECTION), build_job_chunks(settings), "job_index")
+
+
+def _sync(store: Chroma, chunks: list[IndexedChunk], label: str) -> int:
+    """Upsert by evidence id. Return how many rows were added or removed."""
     incoming = {chunk.evidence_id for chunk in chunks}
     stored = set(store.get().get("ids") or [])
     stale = stored - incoming
@@ -52,9 +65,24 @@ def index_profile(settings: Settings) -> int:
             metadatas=[_metadata(chunk) for chunk in fresh],
         )
     changed = len(fresh) + len(stale)
-    # רק מונים. טקסט הפרופיל לא נכתב ללוג.
-    logger.info("profile_index changed=%s total=%s", changed, len(chunks))
+    # רק מונים. טקסט המשרות והפרופיל לא נכתב ללוג.
+    logger.info("%s changed=%s total=%s", label, changed, len(chunks))
     return changed
+
+
+def build_job_chunks(settings: Settings) -> list[IndexedChunk]:
+    """One chunk per tender. The posting text stays untrusted data, not profile evidence."""
+    payload = json.loads(_JOBS_FIXTURE.read_text(encoding="utf-8"))
+    board = str(payload.get("board_token") or "jobs")
+    sections: list[Section] = []
+    for job in payload.get("jobs") or []:
+        title = str(job.get("title") or "").strip()
+        body = str(job.get("content") or "").strip()
+        job_id = str(job.get("id") or "").strip()
+        if not title or not body or not job_id:
+            continue
+        sections.append(Section(source=f"{board}#{job_id}", doc_type="job", section=title, text=body))
+    return [_index_section(section, settings) for section in sections]
 
 
 def build_chunks(settings: Settings) -> list[IndexedChunk]:

@@ -12,24 +12,31 @@ from app.llm.embeddings import create_embeddings
 from app.settings import Settings
 
 _SPACE = "cosine"
+# מודעות דרושים לא נשמרות באותו אוסף כמו קו"ח, כדי שלא יצוטטו כראיה על המועמד.
+JOBS_COLLECTION = "job_openings"
 
 
-def open_store(settings: Settings, embeddings: Embeddings | None = None) -> Chroma:
+def open_store(
+    settings: Settings,
+    embeddings: Embeddings | None = None,
+    collection_name: str | None = None,
+) -> Chroma:
     """Open or create the persistent bank. Refuse a collection that is not cosine."""
     directory = Path(settings.chroma_persist_dir)
     directory.mkdir(parents=True, exist_ok=True)
+    name = collection_name or settings.chroma_collection
     embedder = embeddings if embeddings is not None else create_embeddings(settings)
     # המרחק נקבע רק ביצירה. ברירת המחדל של Chroma היא L2, והסף שלנו מניח cosine.
     store = Chroma(
-        collection_name=settings.chroma_collection,
+        collection_name=name,
         embedding_function=embedder,
         persist_directory=str(directory),
         collection_metadata={"hnsw:space": _SPACE},
     )
-    space = _distance_space(directory, settings.chroma_collection)
+    space = _distance_space(directory, name)
     if space != _SPACE:
         raise ValueError(
-            f"Collection '{settings.chroma_collection}' uses '{space}' distance, not '{_SPACE}'. "
+            f"Collection '{name}' uses '{space}' distance, not '{_SPACE}'. "
             "Delete the folder or choose a new collection name, then ingest again."
         )
     return store

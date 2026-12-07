@@ -10,7 +10,7 @@ from langchain_chroma import Chroma
 from app.guardrails.evidence_validator import require_retrieved
 from app.guardrails.untrusted import wrap_untrusted
 from app.rag.ingest import _normalize
-from app.rag.store import open_store
+from app.rag.store import JOBS_COLLECTION, open_store
 from app.settings import Settings
 
 
@@ -44,9 +44,20 @@ class EvidenceSearch:
         return "\n\n".join(wrap_untrusted("evidence", hit.text) for hit in self.hits)
 
 
+def search_jobs(query: str, settings: Settings, store: Chroma | None = None) -> EvidenceSearch:
+    """Semantic search over indexed job postings. This collection is not profile evidence."""
+    bank = store if store is not None else open_store(settings, collection_name=JOBS_COLLECTION)
+    return _retrieve(query, settings, bank)
+
+
 def search_evidence(query: str, settings: Settings, store: Chroma | None = None) -> EvidenceSearch:
     """MMR retrieval, then drop hits under ``RAG_SIMILARITY_THRESHOLD``."""
     bank = store if store is not None else open_store(settings)
+    return _retrieve(query, settings, bank)
+
+
+def _retrieve(query: str, settings: Settings, bank: Chroma) -> EvidenceSearch:
+    """MMR over one collection, then drop hits under the similarity threshold."""
     normalized, _provider, _skills = _normalize(query, settings)
     if not (bank.get().get("ids") or []):
         return EvidenceSearch(status="missing", query=query, hits=[])
@@ -63,10 +74,16 @@ def search_evidence(query: str, settings: Settings, store: Chroma | None = None)
     query_vector = embedder.embed_query(normalized)
     hits: list[EvidenceHit] = []
     for document in documents:
-        score = _cosine(query_vector, embedder.embed_query(document.page_content))
+        metadata = document.metadata or {}
+        # כותרת קצרה נשמרת מול גוף ארוך. הציון הגבוה מבין השניים נבדק מול הסף.
+        title = str(metadata.get("section") or "")
+        vectors = [embedder.embed_query(document.page_content)]
+        # רק משרה נמדדת גם לפי הכותרת. כותרת בפרופיל לא הופכת פער לניסיון.
+        if metadata.get("doc_type") == "job" and title.strip():
+            vectors.append(embedder.embed_query(title))
+        score = max(_cosine(query_vector, vector) for vector in vectors)
         if score < settings.rag_similarity_threshold:
             continue
-        metadata = document.metadata or {}
         hits.append(
             EvidenceHit(
                 evidence_id=str(metadata.get("evidence_id") or ""),
