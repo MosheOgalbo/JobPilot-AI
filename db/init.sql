@@ -32,3 +32,15 @@ CREATE TABLE IF NOT EXISTS audit_log (              -- append-only record of eve
     detail       JSONB NOT NULL DEFAULT '{}'::jsonb -- already PII-redacted
 );
 CREATE INDEX IF NOT EXISTS idx_audit_thread ON audit_log (thread_id);
+-- ADR-9: fictional openings live beside the tracker. The seed is idempotent.
+CREATE TABLE IF NOT EXISTS job_postings (
+    job_id       TEXT PRIMARY KEY,
+    company      TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    location     TEXT NOT NULL DEFAULT '',
+    url          TEXT NOT NULL DEFAULT '',
+    description  TEXT NOT NULL DEFAULT '',
+    source       TEXT NOT NULL DEFAULT 'fixture'
+                 CHECK (source IN ('greenhouse', 'fixture')),
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);

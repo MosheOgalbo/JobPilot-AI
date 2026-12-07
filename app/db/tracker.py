@@ -1,0 +1,48 @@
+"""Tracker rows. The idempotency key makes a repeated write a no-op."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from sqlalchemy import Connection, text
+
+
+@dataclass(frozen=True)
+class Application:
+    """One tracked job. ``idempotency_key`` is unique."""
+
+    job_id: str
+    company: str
+    title: str
+    status: str
+    idempotency_key: str
+    draft_ref: str | None = None
+
+
+def insert_application(conn: Connection, row: Application) -> bool:
+    """Insert the row. Return False when the key already exists."""
+    # אותו מפתח פעמיים לא מוסיף שורה ולא משנה את הקיימת
+    result = conn.execute(
+        text(
+            """
+            INSERT INTO applications (job_id, company, title, status, draft_ref, idempotency_key)
+            VALUES (:job_id, :company, :title, :status, :draft_ref, :idempotency_key)
+            ON CONFLICT (idempotency_key) DO NOTHING
+            """
+        ),
+        {
+            "job_id": row.job_id,
+            "company": row.company,
+            "title": row.title,
+            "status": row.status,
+            "draft_ref": row.draft_ref,
+            "idempotency_key": row.idempotency_key,
+        },
+    )
+    return result.rowcount == 1
+
+
+def count_applications(conn: Connection) -> int:
+    """How many tracker rows exist."""
+    value = conn.execute(text("SELECT count(*) FROM applications")).scalar_one()
+    return int(value)

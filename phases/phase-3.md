@@ -19,10 +19,10 @@ Only the database runs in Docker; the app runs on the host with `make run`. Tens
 - Extra E10: idempotent seeds and (later) idempotent WRITE tools.
 
 ## Checklist
-- [ ] Confirm/adapt `docker-compose.yml` + `db/init.sql`.
-- [ ] `db/session.py` + repositories (tracker, approvals, audit).
-- [ ] Idempotent `scripts/seed.py`.
-- [ ] Integration tests marked `integration` (`tests/integration/test_postgres_repos.py`).
+- [x] Confirm/adapt `docker-compose.yml` + `db/init.sql`.
+- [x] `db/session.py` + repositories (tracker, approvals, audit).
+- [x] Idempotent `scripts/seed.py`.
+- [x] Integration tests marked `integration` (`tests/integration/test_postgres_repos.py`).
 
 ## Acceptance
 `make db-up` shows the container **healthy**; `make seed` twice → identical row counts; `make test-int -k postgres` green; a test proves `applications.idempotency_key` blocks duplicates.

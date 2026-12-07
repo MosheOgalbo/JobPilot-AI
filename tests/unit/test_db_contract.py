@@ -1,0 +1,36 @@
+"""The pilot database file stays small, and the profile hook does no work yet."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from scripts.seed import profile_index_hook
+
+_ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_compose_is_a_single_local_postgres() -> None:
+    """One Postgres 16 container, localhost only, with a memory cap and a healthcheck."""
+    text = (_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "postgres:16-alpine" in text
+    assert "127.0.0.1:" in text
+    assert "256m" in text
+    assert "pg_isready" in text
+    assert "db-data" in text
+    assert "pgadmin" not in text.lower()
+    assert "redis" not in text.lower()
+
+
+def test_schema_keeps_the_idempotency_key_and_the_job_table() -> None:
+    """Tracker duplicates are blocked, and fictional jobs have their own table."""
+    sql = (_ROOT / "db" / "init.sql").read_text(encoding="utf-8")
+    assert "idempotency_key TEXT NOT NULL UNIQUE" in sql
+    assert "CREATE TABLE IF NOT EXISTS job_postings" in sql
+    assert "CREATE TABLE IF NOT EXISTS applications" in sql
+    assert "CREATE TABLE IF NOT EXISTS approvals" in sql
+    assert "CREATE TABLE IF NOT EXISTS audit_log" in sql
+
+
+def test_profile_index_hook_is_still_empty() -> None:
+    """Phase 5 owns the profile index. The seed hook returns zero."""
+    assert profile_index_hook() == 0
