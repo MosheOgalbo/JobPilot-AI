@@ -25,6 +25,17 @@ h1 {
   font-size: 1.4rem;
 }
 
+.top-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.memory {
+  margin: 0.75rem 1.25rem 0;
+  color: #5c564c;
+  font-size: 0.95rem;
+}
+
 .lang,
 button {
   font: inherit;

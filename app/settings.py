@@ -135,6 +135,7 @@ class Settings(BaseSettings):
     rag_chunk_tokens: int = Field(default=500, gt=0)
     rag_chunk_overlap: int = Field(default=50, ge=0)
     profile_dir: str = "./data/profile"
+    profile_id: str = Field(default="local-user", min_length=1, max_length=80)
 
     mcp_transport: Literal["stdio"] = "stdio"
     mcp_server_command: str = "{python}"

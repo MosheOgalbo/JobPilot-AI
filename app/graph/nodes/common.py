@@ -8,6 +8,7 @@ from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel
 
+from app.db.memory import memory_preface, session_from_messages
 from app.errors import JobPilotError
 from app.graph.deps import GraphDeps
 from app.graph.limits import limit_reason, limit_update
@@ -93,8 +94,17 @@ def ask(
     # הטקסט נשמר לבדיקת הזרקה. הוא לא נכתב ללוג
     deps().seen.append(user_text)
     lang = language_of(state)
+    # הזיכרון נכנס להוראת המערכת. טקסט המשתמש נשאר הבקשה הנוכחית בלבד
+    stored = str(state.get("session_summary") or "").strip()
+    summary = stored or session_from_messages(list(state.get("messages") or []))
+    remembered = state.get("user_memory") or []
+    lines = [str(item) for item in remembered] if isinstance(remembered, list) else []
+    system = load_prompt(prompt_name, lang)
+    preface = memory_preface(summary, lines)
+    if preface:
+        system = f"{system}\n\n{preface}"
     messages = [
-        {"role": "system", "content": load_prompt(prompt_name, lang)},
+        {"role": "system", "content": system},
         {"role": "user", "content": user_text},
     ]
     model = deps().model_for(role)

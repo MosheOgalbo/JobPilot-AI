@@ -17,6 +17,7 @@ from app.api.routes_chat import router as chat_router
 from app.api.routes_meta import _STATIC
 from app.api.routes_meta import router as meta_router
 from app.config_check import require_valid_settings
+from app.db.memory import PostgresMemory
 from app.graph.checkpointer import open_checkpointer
 from app.i18n.catalog import Lang, error_text
 from app.mcp.client import open_mcp
@@ -65,6 +66,7 @@ def create_app(
             live = JobPilotService(
                 graph,
                 settings=active,
+                memory=PostgresMemory(active.database_url),
                 ready=probe_ready(
                     active,
                     database=database_reachable(active),

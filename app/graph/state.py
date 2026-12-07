@@ -18,6 +18,10 @@ class JobPilotState(TypedDict, total=False):
     language: str
     intent: dict[str, Any] | None
     profile_id: str
+    # סיכום השיחה הזו. הצ'קפוינט שומר את ההודעות, והשדה הזה הוא התקציר למודל
+    session_summary: str
+    # עובדות שנשמרות בין שיחות. כל תור מחליף את הרשימה, לא מוסיף עליה
+    user_memory: list[str]
     # רשימות שכמה צמתים כותבים. תת-גרף מוחזר עטוף כדי שלא יוכפלו
     jobs: Annotated[list[dict[str, Any]], operator.add]
     job_fits: Annotated[list[dict[str, Any]], operator.add]

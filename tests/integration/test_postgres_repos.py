@@ -96,3 +96,21 @@ def test_approval_id_is_stored_once_and_audit_appends(postgres_ready: None) -> N
     assert second is False
     assert approvals >= 1
     assert after == before + 1
+
+
+def test_memory_replaces_the_same_key_and_redacts_email(postgres_ready: None) -> None:
+    """A repeated fact updates one row. An email in the session note is removed."""
+    from app.db.memory import MemoryFact, fold_summary, list_facts, load_session, upsert_fact, upsert_session
+
+    profile = "memory-test-user"
+    thread = "memory-test-thread"
+    summary = fold_summary("", "write me at person@example.com", "draft is ready")
+    with connection() as conn:
+        upsert_session(conn, thread, profile, summary)
+        upsert_fact(conn, MemoryFact(profile, "language", "preference", "he", thread))
+        upsert_fact(conn, MemoryFact(profile, "language", "preference", "en", thread))
+        stored = load_session(conn, thread)
+        lines = list_facts(conn, profile)
+    assert "person@" not in stored
+    assert "[email]" in stored
+    assert lines == ["preference language=en"]

@@ -57,6 +57,8 @@ There is no tool whose name contains `send`. A test locks that in.
 
 The UI and the errors ship in Hebrew and English. Hebrew text is normalized before retrieval. A web page found in search is study material. It is not proof that the work was done.
 
+A conversation stays on its thread in the SQLite checkpoint, and the page restores that thread after a refresh. A short session note and a few facts (language, last intent, chosen job, last saved draft) are written to Postgres under `PROFILE_ID`. The next conversation on a new thread still receives those facts. They are passed to the model as data.
+
 ## Evals
 
 `make eval` runs an offline wiring gate: intent routing, JobFit evidence, critic fabrication, Hebrew rules, link checks, and the approval gate. The approval gate must be 100%, and it never executes a write. Those numbers are not live-model quality. Live-model numbers are a separate measurement and are not claimed here.

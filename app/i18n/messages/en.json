@@ -30,6 +30,8 @@
   "ui.send": "Send",
   "ui.edit": "Edit",
   "ui.language": "עברית",
+  "ui.new_chat": "New chat",
+  "ui.memory": "Remembered",
   "ui.thinking": "One moment...",
   "status.clarify": "I need one detail before I continue.",
   "status.searching": "Looking for matching jobs.",

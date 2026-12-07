@@ -12,9 +12,13 @@
   <body>
     <header class="top">
       <h1 id="title">JobPilot</h1>
-      <button type="button" id="language" class="lang">English</button>
+      <div class="top-actions">
+        <button type="button" id="fresh" class="lang">שיחה חדשה</button>
+        <button type="button" id="language" class="lang">English</button>
+      </div>
     </header>
     <main>
+      <p id="memory" class="memory" hidden></p>
       <ol id="log" class="log" aria-live="polite"></ol>
       <section id="card" class="card" hidden></section>
       <form id="composer" class="composer">

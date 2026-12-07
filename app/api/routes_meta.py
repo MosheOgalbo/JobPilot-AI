@@ -49,6 +49,12 @@ async def thread_state(
     return await service.state(thread_id)
 
 
+@router.get("/api/memory")
+def memory(service: Annotated[JobPilotService, Depends(get_service)]) -> dict[str, object]:
+    """Long-term facts for the local user. This does not call a model."""
+    return service.memory_view()
+
+
 @router.get("/api/audit")
 def audit(service: Annotated[JobPilotService, Depends(get_service)]) -> dict[str, object]:
     """Recent write outcomes. Row details stay in the database."""
@@ -57,7 +63,7 @@ def audit(service: Annotated[JobPilotService, Depends(get_service)]) -> dict[str
 
 @router.delete("/api/profile/data")
 def delete_profile(service: Annotated[JobPilotService, Depends(get_service)]) -> dict[str, int]:
-    """Wipe the evidence bank and the tracker. Job postings stay."""
+    """Wipe the evidence bank, the tracker, and stored memory. Job postings stay."""
     return service.wipe()
 
 

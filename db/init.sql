@@ -44,3 +44,24 @@ CREATE TABLE IF NOT EXISTS job_postings (
                  CHECK (source IN ('greenhouse', 'fixture')),
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Session note for one thread. The graph checkpoint stays in SQLite.
+CREATE TABLE IF NOT EXISTS sessions (
+    thread_id    TEXT PRIMARY KEY,
+    profile_id   TEXT NOT NULL,
+    summary      TEXT NOT NULL DEFAULT '',
+    turn_count   INTEGER NOT NULL DEFAULT 0,
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Facts that outlive a thread: language, last intent, chosen job, last write.
+CREATE TABLE IF NOT EXISTS user_memory (
+    id           BIGSERIAL PRIMARY KEY,
+    profile_id   TEXT NOT NULL,
+    memory_key   TEXT NOT NULL,
+    kind         TEXT NOT NULL CHECK (kind IN ('preference', 'fact', 'outcome')),
+    content      TEXT NOT NULL,
+    thread_id    TEXT NOT NULL DEFAULT '',
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (profile_id, memory_key)
+);
+CREATE INDEX IF NOT EXISTS idx_user_memory_profile ON user_memory (profile_id);

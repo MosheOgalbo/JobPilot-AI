@@ -29,6 +29,8 @@ def test_schema_keeps_the_idempotency_key_and_the_job_table() -> None:
     assert "CREATE TABLE IF NOT EXISTS applications" in sql
     assert "CREATE TABLE IF NOT EXISTS approvals" in sql
     assert "CREATE TABLE IF NOT EXISTS audit_log" in sql
+    assert "CREATE TABLE IF NOT EXISTS sessions" in sql
+    assert "CREATE TABLE IF NOT EXISTS user_memory" in sql
 
 
 def test_profile_index_hook_accepts_settings() -> None:

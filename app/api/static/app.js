@@ -5,11 +5,13 @@ const form = document.querySelector("#composer");
 const message = document.querySelector("#message");
 const send = document.querySelector("#send");
 const languageButton = document.querySelector("#language");
+const freshButton = document.querySelector("#fresh");
+const memoryNote = document.querySelector("#memory");
 const title = document.querySelector("#title");
 
 let lang = localStorage.getItem("jobpilot-lang") || "he";
 let catalog = {};
-let threadId = null;
+let threadId = localStorage.getItem("jobpilot-thread");
 let waiting = false;
 
 function applyLanguage() {
@@ -19,6 +21,7 @@ function applyLanguage() {
   message.placeholder = text("ui.placeholder");
   send.textContent = text("ui.send");
   languageButton.textContent = text("ui.language");
+  freshButton.textContent = text("ui.new_chat");
   document.querySelector("#prompt-label").textContent = text("ui.placeholder");
 }
 
@@ -36,7 +39,50 @@ languageButton.addEventListener("click", async () => {
   lang = lang === "he" ? "en" : "he";
   localStorage.setItem("jobpilot-lang", lang);
   await loadCatalog();
+  await loadMemory();
 });
+
+freshButton.addEventListener("click", async () => {
+  threadId = null;
+  localStorage.removeItem("jobpilot-thread");
+  log.innerHTML = "";
+  hideCard();
+  await loadMemory();
+  message.focus();
+});
+
+function showMemory(items) {
+  if (!items || !items.length) {
+    memoryNote.hidden = true;
+    memoryNote.textContent = "";
+    return;
+  }
+  memoryNote.hidden = false;
+  memoryNote.textContent = `${text("ui.memory")}: ${items.join(" · ")}`;
+}
+
+async function loadMemory() {
+  const response = await fetch("/api/memory");
+  if (!response.ok) return;
+  const data = await response.json();
+  showMemory(data.items || []);
+}
+
+async function restoreThread() {
+  if (!threadId) return;
+  const response = await fetch(`/api/threads/${threadId}`);
+  if (!response.ok) {
+    localStorage.removeItem("jobpilot-thread");
+    threadId = null;
+    return;
+  }
+  const data = await response.json();
+  (data.messages || []).forEach((item) => {
+    addBubble(item.role === "user" ? "user" : "assistant", item.content);
+  });
+  if (data.pending) showCard(data.pending);
+  showMemory(data.user_memory || []);
+}
 
 function addBubble(role, content) {
   const item = document.createElement("li");
@@ -176,7 +222,10 @@ async function readStream(response) {
     blocks.forEach((block) => {
       const parsed = parseEvent(block);
       if (!parsed) return;
-      if (parsed.event === "start" && parsed.data.thread_id) threadId = parsed.data.thread_id;
+      if (parsed.event === "start" && parsed.data.thread_id) {
+        threadId = parsed.data.thread_id;
+        localStorage.setItem("jobpilot-thread", threadId);
+      }
       if (parsed.event === "step") addStep(parsed.data.label || parsed.data.node);
       if (parsed.event === "token") answer = parsed.data.text;
       if (parsed.event === "interrupt") showCard(parsed.data);
@@ -185,6 +234,7 @@ async function readStream(response) {
     });
   }
   if (answer) addBubble("assistant", answer);
+  await loadMemory();
 }
 
 function parseEvent(block) {
@@ -199,4 +249,4 @@ function parseEvent(block) {
   return { event: fields.event || "message", data: JSON.parse(fields.data) };
 }
 
-loadCatalog();
+loadCatalog().then(restoreThread).then(loadMemory);

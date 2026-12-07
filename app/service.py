@@ -14,6 +14,8 @@ from langgraph.types import Command
 from sqlalchemy import text
 
 from app.db.audit import list_audit
+from app.db.memory import MemoryPort, MemoryTurn, delete_memory, facts_from_state
+from app.db.schema import apply_schema
 from app.db.session import connection
 from app.db.tracker import delete_applications
 from app.errors import ApprovalPendingError, InvalidDecisionsError, NoPendingApprovalError, ThreadNotFoundError
@@ -151,10 +153,12 @@ class JobPilotService:
         audit_rows: AuditReader | None = None,
         wipe_profile: ProfileWiper | None = None,
         ready: ReadyReport | None = None,
+        memory: MemoryPort | None = None,
     ) -> None:
         """Keep the compiled graph. Tests pass readers so Postgres stays closed."""
         self.graph = graph
         self.settings = settings
+        self._memory = memory
         self.ready = ready or ReadyReport(
             database=False,
             checkpointer=True,
@@ -251,6 +255,7 @@ class JobPilotService:
             yield _event("done", {"answer": answer}, chosen, thread_id)
         finally:
             await self._write_run(chosen, thread_id, nodes, paused, error_name, before, payload)
+            await self._remember(thread_id, payload)
 
     async def _write_run(
         self,
@@ -305,14 +310,53 @@ class JobPilotService:
         except Exception as exc:
             logger.warning("run record failed type=%s", type(exc).__name__)
 
+    async def _remember(self, thread_id: str, payload: Any) -> None:
+        """Save the session note and the structured facts. A failure stays in the log."""
+        if self._memory is None:
+            return
+        try:
+            snapshot = await self.graph.aget_state(_config(thread_id))
+        except Exception as exc:
+            logger.warning("memory snapshot failed type=%s", type(exc).__name__)
+            return
+        values = dict(snapshot.values or {})
+        if not values:
+            return
+        profile_id = str(values.get("profile_id") or self.settings.profile_id)
+        user_text = _message_of(payload)
+        answer = str(values.get("answer") or "")
+        facts = facts_from_state(profile_id, thread_id, values)
+        if not user_text and not answer and not facts:
+            return
+        self._memory.remember_turn(
+            MemoryTurn(
+                thread_id=thread_id,
+                profile_id=profile_id,
+                user_text=user_text,
+                answer=answer,
+                facts=facts,
+            )
+        )
+
     def chat_payload(self, message: str, thread_id: str, run_id: str, lang: Lang) -> dict[str, Any]:
-        """The graph input for a new user message."""
-        return {
+        """The graph input for a new user message, plus memory when a store is attached."""
+        profile_id = self.settings.profile_id
+        payload: dict[str, Any] = {
             "messages": [HumanMessage(content=message)],
             "language": lang,
             "thread_id": thread_id,
             "run_id": run_id,
+            "profile_id": profile_id,
         }
+        if self._memory is None:
+            return payload
+        # תקציר השיחה והעובדות נטענים לפני המודל. כישלון קריאה משאיר את הצ'קפוינט
+        recalled = self._memory.recall(thread_id, profile_id)
+        if recalled.session_summary:
+            payload["session_summary"] = recalled.session_summary
+        if recalled.lines:
+            payload["user_memory"] = recalled.lines
+        return payload
 
     def resume_payload(self, decision: dict[str, Any]) -> Command:
         """Continue the same thread with the card decision."""
@@ -330,13 +374,29 @@ class JobPilotService:
             status = "clarification_required" if raw.get("type") == "clarify" else "approval_required"
         elif values.get("errors"):
             status = "error"
+        summary = ""
+        remembered: list[str] = []
+        if self._memory is not None:
+            profile_id = str(values.get("profile_id") or self.settings.profile_id)
+            recalled = self._memory.recall(thread_id, profile_id)
+            summary = recalled.session_summary
+            remembered = recalled.lines
         return {
             "thread_id": thread_id,
             "status": status,
             "pending": pending,
             "messages": _public_messages(values),
             "answer": str(values.get("answer") or ""),
+            "session_summary": summary,
+            "user_memory": remembered,
         }
+
+    def memory_view(self) -> dict[str, object]:
+        """Long-term lines for this local user. An empty store returns no items."""
+        profile_id = self.settings.profile_id
+        if self._memory is None:
+            return {"profile_id": profile_id, "items": []}
+        return {"profile_id": profile_id, "items": self._memory.recall("", profile_id).lines}
 
     def audit(self) -> list[dict[str, object]]:
         """Recent write outcomes. The reader is injected in tests."""
@@ -498,8 +558,10 @@ def _read_audit(settings: Settings) -> list[dict[str, object]]:
 
 
 def _wipe(settings: Settings) -> dict[str, int]:
-    """Drop profile chunks and tracker rows. Job postings stay."""
+    """Drop profile chunks, tracker rows, and stored memory. Job postings stay."""
     chroma_deleted = delete_documents(settings)
     with connection(settings.database_url) as conn:
+        apply_schema(conn)
         tracker_deleted = delete_applications(conn)
-    return {"chroma_deleted": chroma_deleted, "tracker_deleted": tracker_deleted}
+        removed = delete_memory(conn)
+    return {"chroma_deleted": chroma_deleted, "tracker_deleted": tracker_deleted, **removed}
