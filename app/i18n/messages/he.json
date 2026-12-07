@@ -31,6 +31,8 @@
   "status.no_jobs": "לא מצאתי משרות. אפשר להדביק תיאור משרה ואעבוד איתו.",
   "status.partial_search": "החיפוש לא החזיר קישורים. {notice}",
   "status.links": "שמרתי {count} קישורים שענו.",
+  "status.evidence": "מצאתי {count} התאמות בבנק הראיות. לא חיפשתי במקור אחר.",
+  "status.covered_by_evidence": "בנק הראיות כבר מכסה את זה. לא חיפשתי במקור אחר.",
   "status.cancelled": "עצרתי. לא נשמר דבר.",
   "approval.rejected": "הפעולה נדחתה. לא נכתב דבר."
 }

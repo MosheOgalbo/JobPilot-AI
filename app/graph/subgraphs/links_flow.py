@@ -11,6 +11,7 @@ from app.graph.nodes.common import deps, language_of, last_user_text
 from app.graph.state import JobPilotState
 from app.guardrails.untrusted import wrap_untrusted
 from app.i18n.catalog import t
+from app.rag.lookup import evidence_first, urls_in_text
 from app.schemas.link_result import LinkResult
 
 
@@ -24,9 +25,18 @@ def build_links_flow() -> CompiledStateGraph[Any, Any, Any, Any]:
 
 
 def link_finder(state: JobPilotState) -> dict[str, Any]:
-    """Keep URLs that returned 2xx or 3xx. Snippets stay wrapped as data."""
+    """Read the evidence bank first. Search the web only when the bank has no hit."""
     lang = language_of(state)
-    found = deps().web_search(last_user_text(state))
+    query = last_user_text(state)
+    looked = evidence_first(query, deps().search_evidence, deps().web_search)
+    if looked["origin"] == "evidence":
+        bank_links = [_from_hit(hit) for hit in looked["hits"]]
+        return {
+            "links": bank_links,
+            "answer": t("status.evidence", lang, count=len(bank_links)),
+            "completed": ["link_finder"],
+        }
+    found = looked["web"] if isinstance(looked["web"], dict) else {}
     results = found.get("results") if isinstance(found, dict) else []
     notice = str(found.get("notice") or "") if isinstance(found, dict) else ""
     rows = results if isinstance(results, list) else []
@@ -52,3 +62,13 @@ def link_finder(state: JobPilotState) -> dict[str, Any]:
             "completed": ["link_finder"],
         }
     return {"links": links, "answer": t("status.links", lang, count=len(links)), "completed": ["link_finder"]}
+
+
+def _from_hit(hit: dict[str, Any]) -> dict[str, Any]:
+    """One bank chunk. A URL inside the chunk is used; otherwise the id is the locator."""
+    text = str(hit.get("text") or "")
+    found = urls_in_text(text)
+    evidence_id = str(hit.get("evidence_id") or "chunk")
+    url = found[0] if found else f"profile://{evidence_id}"
+    title = wrap_untrusted("evidence", text or evidence_id)
+    return LinkResult(url=url, title=title, source="evidence").model_dump()

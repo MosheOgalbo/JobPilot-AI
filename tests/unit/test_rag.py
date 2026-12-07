@@ -58,6 +58,10 @@ def test_retrieval_returns_ids_and_marks_a_weak_requirement_missing(tmp_path: Pa
     assert hebrew.hits[0].evidence_id
     assert missing.status == "missing"
     assert missing.hits == []
+    pytest_docs = search_evidence("pytest", settings)
+    sql = search_evidence("PostgreSQL", settings)
+    assert pytest_docs.status == "met"
+    assert sql.status == "met"
     require_current_evidence([english.hits[0].evidence_id], english)
     with pytest.raises(UnknownEvidenceError):
         require_current_evidence(["not-retrieved"], english)

@@ -105,7 +105,11 @@ def test_critic_escalates_after_two_rewrites() -> None:
 
 def test_low_confidence_asks_before_a_flow() -> None:
     """The first pause is a question. The second intent is what gets routed."""
-    ports, writers = deps_for(intent("apply", 0.2), intent("links", 0.9))
+    ports, writers = deps_for(
+        intent("apply", 0.2),
+        intent("links", 0.9),
+        search_evidence=lambda _query: [],
+    )
     paused, done = run(ports, "hmm", "find links about FastAPI")
     assert _card(paused)["type"] == "clarify"
     assert writers["gmail_create_draft"].calls == []

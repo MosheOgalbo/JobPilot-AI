@@ -29,11 +29,19 @@ def test_skills_plan_keeps_only_validated_links() -> None:
         ok = [url for url in urls if url.endswith("/sql")]
         return {"ok": ok, "dropped": [url for url in urls if url not in ok]}
 
+    web_calls: list[str] = []
+
+    def web(query: str) -> dict[str, object]:
+        web_calls.append(query)
+        return {"provider": "fixture", "results": [], "notice": "no extra source"}
+
     ports, _writers = deps_for(
         intent("skills"),
         plan,
         list_jobs=lambda: [],
         validate_links=validate,
+        search_evidence=lambda _query: [],
+        web_search=web,
     )
     done = run(
         ports,
@@ -52,12 +60,40 @@ def test_skills_plan_keeps_only_validated_links() -> None:
     assert done["skill_plan"]["est_hours"] > 0
     assert [item["url"] for item in resources] == ["https://example.com/sql"]
     assert "Kubernetes" in ports.seen[-1]
+    assert web_calls == ["Kubernetes"]
+
+
+def test_evidence_hit_does_not_search_the_web() -> None:
+    """A bank hit is the answer. The web search port is not called."""
+    calls: list[str] = []
+
+    def web(query: str) -> dict[str, object]:
+        calls.append(query)
+        return {"provider": "should-not-run", "results": [], "notice": ""}
+
+    ports, _writers = deps_for(
+        intent("links", 0.95),
+        search_evidence=lambda _query: [
+            {
+                "evidence_id": "ev-fastapi",
+                "text": "FastAPI docs https://fastapi.tiangolo.com",
+                "source": "cv.md#Backend",
+            }
+        ],
+        web_search=web,
+    )
+    done = run(ports, "FastAPI docs", thread_id="links-bank")[0]
+    assert calls == []
+    assert done["links"][0]["source"] == "evidence"
+    assert done["links"][0]["url"] == "https://fastapi.tiangolo.com"
+    assert "evidence bank" in done["answer"]
 
 
 def test_links_drop_failures_and_a_down_search_is_partial() -> None:
     """One dead link is removed. An empty search returns a notice."""
     ports, _writers = deps_for(
         intent("links"),
+        search_evidence=lambda _query: [],
         web_search=lambda _query: {
             "provider": "fixture",
             "notice": "",
@@ -75,7 +111,7 @@ def test_links_drop_failures_and_a_down_search_is_partial() -> None:
     assert [item["url"] for item in kept["links"]] == ["https://example.com/ok"]
     assert kept["links"][0]["source"] == "fixture"
 
-    empty, _writers = deps_for(intent("links", 0.91))
+    empty, _writers = deps_for(intent("links", 0.91), search_evidence=lambda _query: [])
     missed = run(empty, "FastAPI docs", thread_id="links-2")[0]
     assert missed["links"] == []
     assert "Search did not return links" in missed["answer"]

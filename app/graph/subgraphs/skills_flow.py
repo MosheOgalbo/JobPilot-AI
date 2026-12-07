@@ -11,7 +11,8 @@ from app.graph.nodes.common import ask, deps, language_of, last_user_text
 from app.graph.state import JobPilotState
 from app.i18n.catalog import t
 from app.nlp.hebrew_nlp import analyze
-from app.schemas.skill_gap_plan import SkillGapPlan
+from app.rag.lookup import evidence_first
+from app.schemas.skill_gap_plan import SkillGap, SkillGapPlan, SkillResource
 
 
 def build_skills_flow() -> CompiledStateGraph[Any, Any, Any, Any]:
@@ -34,7 +35,14 @@ def skill_planner(state: JobPilotState) -> dict[str, Any]:
     value, update = ask(state, "main", SkillGapPlan, "skill_planner", user)
     if value is None or not isinstance(value, SkillGapPlan):
         return {**update, "nlp_results": [profile.model_dump()], "completed": ["skill_planner"]}
-    plan = _validated(value)
+    plan = _bank_then_web(value)
+    if plan is None:
+        return {
+            **update,
+            "nlp_results": [profile.model_dump()],
+            "answer": t("status.covered_by_evidence", language_of(state)),
+            "completed": ["skill_planner"],
+        }
     if plan.est_hours <= 0:
         return {**update, "answer": t("status.needs_evidence", language_of(state)), "completed": ["skill_planner"]}
     lang = language_of(state)
@@ -60,13 +68,29 @@ def _missing_lemmas(state: JobPilotState, known: set[str]) -> list[str]:
     return missing
 
 
-def _validated(plan: SkillGapPlan) -> SkillGapPlan:
-    """Drop resource URLs that did not answer. Hours stay above zero."""
-    urls = [resource.url for gap in plan.gaps for resource in gap.resources]
-    checked = deps().validate_links(urls)
-    kept = set(checked.get("ok") or [])
-    gaps = []
+def _bank_then_web(plan: SkillGapPlan) -> SkillGapPlan | None:
+    """Drop a gap the bank already covers. Search the web only for the rest."""
+    gaps: list[SkillGap] = []
     for gap in plan.gaps:
-        resources = [resource for resource in gap.resources if resource.url in kept]
+        looked = evidence_first(gap.skill, deps().search_evidence, deps().web_search)
+        # הכיסוי כבר בבנק: אין פער ואין חיפוש נוסף
+        if looked["origin"] == "evidence":
+            continue
+        web = looked["web"] if isinstance(looked["web"], dict) else {}
+        raw_rows = web.get("results")
+        rows: list[Any] = raw_rows if isinstance(raw_rows, list) else []
+        from_web = [
+            SkillResource(url=str(item.get("url")), title=str(item.get("title") or ""))
+            for item in rows
+            if isinstance(item, dict) and item.get("url")
+        ]
+        candidates = from_web or list(gap.resources)
+        urls = [resource.url for resource in candidates]
+        checked = deps().validate_links(urls)
+        kept = set(checked.get("ok") or [])
+        resources = [resource for resource in candidates if resource.url in kept]
         gaps.append(gap.model_copy(update={"resources": resources}))
-    return plan.model_copy(update={"gaps": gaps})
+    if not gaps:
+        return None
+    hours = sum(gap.est_hours for gap in gaps)
+    return plan.model_copy(update={"gaps": gaps, "est_hours": hours})
