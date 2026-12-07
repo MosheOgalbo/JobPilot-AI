@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import sys
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from langsmith import Client, schemas
 from langsmith.evaluation import evaluate

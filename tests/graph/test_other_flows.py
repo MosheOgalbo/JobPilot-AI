@@ -148,6 +148,19 @@ def test_outreach_reject_writes_nothing_and_approve_writes_once() -> None:
     assert saved["approvals"][0]["status"] == "executed"
 
 
+def test_a_dead_primary_falls_back_before_any_write() -> None:
+    """The graph uses the configured fallback. Nothing is written on the way to the card."""
+    from tests.scripted_model import FailingChatModel
+
+    ports, writers = deps_for(fallback_enabled=True, fallback_model_names=["offline:demo"])
+    dead = FailingChatModel(messages=iter(()), fail_times=9, status_code=503)
+    ports.light = dead
+    ports.main = dead
+    paused = run(ports, "Find a backend job", thread_id="fallback-graph")[0]
+    assert paused["__interrupt__"][0].value["type"] == "select_job"
+    assert writers["gmail_create_draft"].calls == []
+
+
 def test_hebrew_message_is_normalized_before_routing() -> None:
     """A Hebrew request stores an NLP result and still routes."""
     ports, _writers = deps_for(intent("links", 0.9))

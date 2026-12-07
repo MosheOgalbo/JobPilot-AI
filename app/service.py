@@ -6,6 +6,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from langchain_core.messages import HumanMessage
@@ -22,8 +23,8 @@ from app.i18n.catalog import Lang, t
 from app.llm.factory import create_model
 from app.llm.provider import telemetry_counters
 from app.mcp.approval_token import PostgresApprovalStore
-from app.observability.run_recorder import JsonlRunSink, RunRecord
 from app.mcp.client import LoadedTools
+from app.observability.run_recorder import JsonlRunSink, RunRecord
 from app.rag.retriever import search_evidence
 from app.rag.store import delete_documents
 from app.settings import Settings
@@ -271,8 +272,10 @@ class JobPilotService:
         except Exception as exc:
             error_name = error_name or type(exc).__name__
         after = telemetry_counters()
-        intent = values.get("intent") if isinstance(values.get("intent"), dict) else {}
-        nlp = values.get("nlp_results") if isinstance(values.get("nlp_results"), list) else []
+        raw_intent = values.get("intent")
+        intent = raw_intent if isinstance(raw_intent, dict) else {}
+        raw_nlp = values.get("nlp_results")
+        nlp = raw_nlp if isinstance(raw_nlp, list) else []
         provider = ""
         if nlp and isinstance(nlp[0], dict):
             provider = str(nlp[0].get("provider") or "")
@@ -283,7 +286,7 @@ class JobPilotService:
             model_requested=self.settings.model_name,
         )
         try:
-            JsonlRunSink(self.settings.runs_dir)(
+            JsonlRunSink(Path(self.settings.runs_dir))(
                 record.finish(
                     message=_message_of(payload),
                     intent=str(intent.get("intent") or ""),

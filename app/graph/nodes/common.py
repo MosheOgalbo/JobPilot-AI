@@ -105,7 +105,6 @@ def ask(
             schema,
             messages,
             primary=model,
-            fallbacks=[],
         )
     except JobPilotError:
         return None, limit_update(state, "provider")

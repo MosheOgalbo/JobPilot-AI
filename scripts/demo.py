@@ -13,6 +13,7 @@ from scripts.harness import build_pilot, fallback_used, first_job, interrupt_typ
 
 def main() -> int:
     """Hebrew, English, one approval, a blocked injection, and a fallback."""
+    sys.stdout.reconfigure(line_buffering=True)
     pause = float(os.environ.get("DEMO_PAUSE_SECONDS", "0.2"))
     with tempfile.TemporaryDirectory() as tmp:
         pilot = build_pilot(Path(tmp))

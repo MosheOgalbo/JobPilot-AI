@@ -103,7 +103,9 @@ def build_pilot(root: Path) -> Pilot:
         light=model,
         main=model,
         list_jobs=lambda: [dict(item) for item in list_all_openings(settings)],
-        search_evidence=lambda _query: [{"evidence_id": "ev-smoke", "score": 0.9, "text": "fixture", "source": "fixture"}],
+        search_evidence=lambda _query: [
+            {"evidence_id": "ev-smoke", "score": 0.9, "text": "fixture", "source": "fixture"}
+        ],
         web_search=lambda _query: {"provider": "fixture", "results": [], "notice": "search unavailable"},
         validate_links=lambda urls: {"ok": [], "dropped": list(urls)},
         writes={

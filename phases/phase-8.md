@@ -76,8 +76,8 @@ With `MODEL_NAME=offline:demo`, `JOBS_SOURCE=fixtures`, `GMAIL_MODE=local_file`:
 6. Open risks / TODOs (e.g. Melingo credentials, Gmail OAuth, real-model eval numbers).
 
 ## Checklist and acceptance
-- [ ] `evals/*` + `evals/run.py`, `scripts/smoke_e2e.py`, `scripts/demo.py`, docs, both READMEs, run records + `show_run.py`.
-- [ ] Every Extra has a pointer to a file and a test.
+- [x] `evals/*` + `evals/run.py`, `scripts/smoke_e2e.py`, `scripts/demo.py`, docs, both READMEs, run records + `show_run.py`.
+- [x] Every Extra has a pointer to a file and a test.
 
 **Acceptance:** `make lint`, `make typecheck`, `make test`, `make test-int` (if Docker is available), `make smoke`, `make eval`, `make demo` all executed with real output; the evals report states which numbers are offline wiring checks vs real-model measurements; extras list verified item by item.
 **Show:** all outputs + a final table "Extra → file → test".
