@@ -151,7 +151,16 @@ def test_errors_follow_the_request_language() -> None:
 
 def test_each_user_has_a_separate_usage_total() -> None:
     """Each caller is billed for their own runs. Another id stays at zero."""
-    ports, _writers = deps_for(intent("apply"), intent("apply"), intent("apply"), cost_per_call=0.02)
+    # כל קריאת מודל מתוסרטת צורכת שתי תשובות. שלוש שיחות צריכות שלושה זוגות.
+    ports, _writers = deps_for(
+        intent("apply"),
+        fit(),
+        intent("apply"),
+        fit(),
+        intent("apply"),
+        fit(),
+        cost_per_call=0.02,
+    )
     graph = build_graph(ports)
     chosen = settings()
     service = JobPilotService(
