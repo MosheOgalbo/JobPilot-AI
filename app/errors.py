@@ -33,6 +33,10 @@ class InvalidDecisionsError(JobPilotError):
     """The decision does not match the pending action."""
 
 
+class RateLimitError(JobPilotError):
+    """This client sent more requests than the per-minute budget allows."""
+
+
 class UnknownToolError(JobPilotError):
     """A tool name is not in the READ or WRITE registry."""
 

@@ -1,0 +1,141 @@
+:root {
+  color-scheme: light;
+  font-family: "Heebo", "Arial Hebrew", system-ui, sans-serif;
+  background: #f4f1ea;
+  color: #1c1915;
+}
+
+body {
+  margin: 0;
+  min-block-size: 100vh;
+}
+
+.top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-block: 1rem;
+  padding-inline: 1.25rem;
+  background: #1f3a34;
+  color: #f7f3ea;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.4rem;
+}
+
+.lang,
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+.lang {
+  background: transparent;
+  color: inherit;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding-block: 0.35rem;
+  padding-inline: 0.8rem;
+}
+
+main {
+  max-inline-size: 42rem;
+  margin-inline: auto;
+  padding: 1rem;
+}
+
+.log {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  min-block-size: 16rem;
+}
+
+.bubble {
+  padding-block: 0.7rem;
+  padding-inline: 0.9rem;
+  border-radius: 0.8rem;
+  max-inline-size: 90%;
+  white-space: pre-wrap;
+}
+
+.bubble.user {
+  align-self: flex-start;
+  background: #e7efe9;
+}
+
+.bubble.assistant {
+  align-self: flex-end;
+  background: #fff;
+  border: 1px solid #ddd4c4;
+}
+
+.ltr {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.card {
+  margin-block-start: 1rem;
+  padding: 1rem;
+  background: #fff;
+  border-inline-start: 4px solid #1f3a34;
+  border-radius: 0.6rem;
+}
+
+.card h2 {
+  margin-block-start: 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.actions button {
+  border: 0;
+  border-radius: 0.5rem;
+  padding-block: 0.45rem;
+  padding-inline: 0.8rem;
+  background: #1f3a34;
+  color: #fff;
+}
+
+.actions button.secondary {
+  background: #8a8175;
+}
+
+.composer {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-end;
+  margin-block-start: 1rem;
+}
+
+textarea {
+  flex: 1;
+  font: inherit;
+  padding: 0.6rem;
+  border-radius: 0.6rem;
+  border: 1px solid #cfc6b8;
+  text-align: start;
+}
+
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.step {
+  color: #6d645b;
+  font-size: 0.9rem;
+}

@@ -1,0 +1,217 @@
+"""API contract. The graph is scripted, so these tests need no key and no network."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from app.api.main import create_app
+from app.graph.builder import build_graph
+from app.rag.ingest import index_profile
+from app.rag.store import delete_documents
+from app.service import JobPilotService, ReadyReport
+from app.settings import Settings
+from tests.graph.support import critic, deps_for, draft, fit, intent, settings
+
+_ROOT = Path(__file__).resolve().parents[2]
+
+
+def parse_sse(text: str) -> list[tuple[str, dict[str, Any]]]:
+    """SSE frames a browser would see. Comment keep-alives are ignored."""
+    events: list[tuple[str, dict[str, Any]]] = []
+    for block in text.split("\n\n"):
+        fields: dict[str, str] = {}
+        for line in block.splitlines():
+            if not line or line.startswith(":"):
+                continue
+            if ": " not in line:
+                continue
+            key, value = line.split(": ", 1)
+            fields[key] = value
+        if "data" in fields:
+            events.append((fields.get("event", "message"), json.loads(fields["data"])))
+    return events
+
+
+def _client(rate: int = 20, ready: ReadyReport | None = None):
+    """One app around a scripted apply graph."""
+    ports, writers = deps_for(intent("apply"), fit(), draft(), critic(True))
+    graph = build_graph(ports)
+    chosen = settings(rate_limit_per_minute=rate)
+    wiped = {"calls": 0}
+
+    def wipe() -> dict[str, int]:
+        wiped["calls"] += 1
+        return {"chroma_deleted": 2, "tracker_deleted": 1}
+
+    service = JobPilotService(
+        graph,
+        settings=chosen,
+        audit_rows=lambda: [
+            {
+                "tool_name": "gmail_create_draft",
+                "outcome": "refused",
+                "thread_id": "t-1",
+                "ts": "2026-01-01T00:00:00+00:00",
+            }
+        ],
+        wipe_profile=wipe,
+        ready=ready or ReadyReport(database=True, checkpointer=True, mcp=True, model_config=True),
+    )
+    app = create_app(service=service, settings=chosen)
+    return TestClient(app), writers, wiped
+
+
+def test_health_ready_and_security_headers() -> None:
+    """Liveness is cheap. Readiness is the injected report. Headers are always set."""
+    client, _writers, _wiped = _client()
+    with client:
+        health = client.get("/health")
+        ready = client.get("/ready")
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok"}
+    assert health.headers["x-content-type-options"] == "nosniff"
+    assert ready.status_code == 200
+    assert ready.json()["checks"]["model_config"] is True
+
+
+def test_ready_does_not_call_a_model(monkeypatch: Any) -> None:
+    """A down database is 503, and building a model is not part of the check."""
+
+    def forbid(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("ready called a model")
+
+    monkeypatch.setattr("app.llm.factory.create_model", forbid)
+    client, _writers, _wiped = _client(ready=ReadyReport(False, True, True, True))
+    with client:
+        ready = client.get("/ready", headers={"accept-language": "en"})
+    assert ready.status_code == 503
+    assert ready.json()["code"] == "not_ready"
+    assert "not ready" in ready.json()["message"].lower()
+
+
+def test_chat_interrupts_then_resume_writes_once() -> None:
+    """SSE order, 409 while paused, then one approved write."""
+    client, writers, _wiped = _client()
+    with client:
+        first = client.post("/api/chat", json={"message": "Find a backend job", "lang": "en"})
+        frames = parse_sse(first.text)
+        names = [name for name, _data in frames]
+        assert first.status_code == 200
+        assert "step" in names
+        assert names.index("step") < names.index("interrupt")
+        assert "done" not in names
+        interrupt = next(data for name, data in frames if name == "interrupt")
+        assert interrupt["type"] == "select_job"
+        assert interrupt["run_id"]
+        thread_id = interrupt["thread_id"]
+        blocked = client.post("/api/chat", json={"message": "another", "thread_id": thread_id, "lang": "en"})
+        assert blocked.status_code == 409
+        assert blocked.json()["code"] == "approval_pending"
+        assert "event-stream" not in blocked.headers.get("content-type", "")
+        selected = client.post(
+            f"/api/threads/{thread_id}/resume",
+            json={"decision": {"type": "select", "job_id": "1001"}},
+        )
+        card = next(data for name, data in parse_sse(selected.text) if name == "interrupt")
+        assert card["type"] == "approve_draft"
+        assert [item["tool"] for item in card["actions"]] == ["gmail_create_draft", "tracker_upsert"]
+        assert writers["gmail_create_draft"].calls == []
+        state = client.get(f"/api/threads/{thread_id}")
+        assert state.json()["status"] == "approval_required"
+        finished = client.post(f"/api/threads/{thread_id}/resume", json={"decision": {"type": "approve"}})
+        done_frames = parse_sse(finished.text)
+        done_names = [name for name, _data in done_frames]
+        assert "citation" in done_names
+        assert "done" in done_names
+        assert any(data.get("evidence_id") == "ev-1" for name, data in done_frames if name == "citation")
+        assert len(writers["gmail_create_draft"].calls) == 1
+
+
+def test_errors_follow_the_request_language() -> None:
+    """The code stays English. The sentence follows Accept-Language."""
+    client, _writers, _wiped = _client()
+    with client:
+        hebrew = client.get("/api/threads/missing", headers={"accept-language": "he"})
+        english = client.get("/api/threads/missing", headers={"accept-language": "en"})
+        invalid = client.post("/api/chat", json={}, headers={"accept-language": "he"})
+    assert hebrew.status_code == 404
+    assert hebrew.json()["code"] == "thread_not_found"
+    assert "לא נמצאה" in hebrew.json()["message"]
+    assert english.json()["message"] != hebrew.json()["message"]
+    assert "not found" in english.json()["message"].lower()
+    assert invalid.status_code == 422
+    assert invalid.json()["code"] == "invalid_request"
+    assert "התשובה" in invalid.json()["message"] or "לא" in invalid.json()["message"]
+
+
+def test_rate_limit_uses_the_bucket() -> None:
+    """The third chat in the same minute is 429. The body is the error table, not a stream."""
+    client, _writers, _wiped = _client(rate=2)
+    with client:
+        first = client.post("/api/chat", json={"message": "Find a backend job"})
+        second = client.post("/api/chat", json={"message": "Find a backend job"})
+        third = client.post("/api/chat", json={"message": "Find a backend job"})
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert third.status_code == 429
+    assert third.json()["code"] == "rate_limited"
+
+
+def test_oversized_body_is_rejected() -> None:
+    """The size check happens before the route, in English when asked."""
+    client, _writers, _wiped = _client()
+    with client:
+        response = client.post(
+            "/api/chat",
+            content=b"x" * (64 * 1024 + 1),
+            headers={"content-type": "application/json", "accept-language": "en"},
+        )
+    assert response.status_code == 413
+    assert response.json()["code"] == "request_too_large"
+    assert "too large" in response.json()["message"].lower()
+
+
+def test_audit_and_profile_wipe_are_explicit() -> None:
+    """Audit is readable. Wipe runs only when the client asks."""
+    client, _writers, wiped = _client()
+    with client:
+        rows = client.get("/api/audit")
+        deleted = client.delete("/api/profile/data")
+    assert rows.status_code == 200
+    assert rows.json()["rows"][0]["tool_name"] == "gmail_create_draft"
+    assert "detail" not in rows.json()["rows"][0]
+    assert deleted.json() == {"chroma_deleted": 2, "tracker_deleted": 1}
+    assert wiped["calls"] == 1
+
+
+def test_home_page_is_hebrew_rtl() -> None:
+    """The static page starts in Hebrew and names a Hebrew-capable font."""
+    client, _writers, _wiped = _client()
+    with client:
+        page = client.get("/")
+        script = client.get("/static/app.js")
+    assert page.status_code == 200
+    assert 'lang="he"' in page.text
+    assert 'dir="rtl"' in page.text
+    assert "Heebo" in page.text
+    assert "aria-live" in page.text
+    assert script.status_code == 200
+
+
+def test_delete_documents_removes_profile_chunks(tmp_path: Path) -> None:
+    """The privacy helper clears the evidence collection and leaves it empty."""
+    chosen = Settings(
+        _env_file=None,
+        embedding_model="offline:demo",
+        chroma_persist_dir=str(tmp_path / "chroma"),
+        chroma_collection="wipe-test",
+        profile_dir=str(_ROOT / "data" / "profile"),
+        hebrew_nlp_providers=["rules"],
+    )  # type: ignore[arg-type]
+    index_profile(chosen)
+    assert delete_documents(chosen) > 0
+    assert delete_documents(chosen) == 0

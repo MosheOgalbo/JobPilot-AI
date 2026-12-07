@@ -42,6 +42,16 @@ def open_store(
     return store
 
 
+def delete_documents(settings: Settings, collection_name: str | None = None) -> int:
+    """Delete every document in one collection. Returns how many were removed."""
+    # מוחקים את הבנק של המשתמש. מודעות הדרושים נשארות כי הן לא קו"ח
+    store = open_store(settings, collection_name=collection_name)
+    ids = [str(item) for item in (store.get().get("ids") or [])]
+    if ids:
+        store.delete(ids=ids)
+    return len(ids)
+
+
 def _distance_space(directory: Path, collection_name: str) -> str:
     """Read the space Chroma stored. Missing metadata is treated as L2."""
     collection = chromadb.PersistentClient(path=str(directory)).get_collection(collection_name)

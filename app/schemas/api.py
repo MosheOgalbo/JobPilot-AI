@@ -17,6 +17,25 @@ class ChatRequest(BaseModel):
     lang: Literal["he", "en"] | None = None
 
 
+class Decision(BaseModel):
+    """What the user chose on a paused card. Extra fields are rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["approve", "edit", "reject", "select", "cancel", "answer"]
+    args: dict[str, object] | None = None
+    value: str | None = Field(default=None, max_length=4000)
+    job_id: str | None = Field(default=None, max_length=100)
+
+
+class ResumeRequest(BaseModel):
+    """Body of POST /api/threads/{id}/resume."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Decision
+
+
 class ErrorBody(BaseModel):
     """Every API error uses this shape. The code is stable. The message is translated."""
 

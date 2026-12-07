@@ -1,0 +1,425 @@
+"""Use cases for one conversation. This module does not know about HTTP."""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
+from typing import Any
+
+from langchain_core.messages import HumanMessage
+from langgraph.types import Command
+from sqlalchemy import text
+
+from app.db.audit import list_audit
+from app.db.session import connection
+from app.db.tracker import delete_applications
+from app.errors import ApprovalPendingError, InvalidDecisionsError, NoPendingApprovalError, ThreadNotFoundError
+from app.graph.builder import build_graph
+from app.graph.deps import GraphDeps, WritePort
+from app.i18n.catalog import Lang, t
+from app.llm.factory import create_model
+from app.mcp.approval_token import PostgresApprovalStore
+from app.mcp.client import LoadedTools
+from app.rag.retriever import search_evidence
+from app.rag.store import delete_documents
+from app.settings import Settings
+from app.tools.greenhouse import list_all_openings
+from app.tools.links import validate_links
+from app.tools.web_search import web_search
+
+logger = logging.getLogger("jobpilot.service")
+
+AuditReader = Callable[[], list[dict[str, object]]]
+ProfileWiper = Callable[[], dict[str, int]]
+
+
+@dataclass(frozen=True)
+class ReadyReport:
+    """Startup checks. None of them call a paid model."""
+
+    database: bool
+    checkpointer: bool
+    mcp: bool
+    model_config: bool
+
+    @property
+    def ok(self) -> bool:
+        """True only when every check passed."""
+        return self.database and self.checkpointer and self.mcp and self.model_config
+
+    def as_dict(self) -> dict[str, bool]:
+        """Booleans only. No URLs and no secrets."""
+        return {
+            "database": self.database,
+            "checkpointer": self.checkpointer,
+            "mcp": self.mcp,
+            "model_config": self.model_config,
+        }
+
+
+def model_configured(settings: Settings) -> bool:
+    """True when the named model can be built later. This does not build it."""
+    # offline לא צריך מפתח. ספק בתשלום צריך מפתח קיים, בלי לקרוא לו
+    name = settings.model_name.strip()
+    if not name:
+        return False
+    if name == "offline:demo" or name.startswith("offline:"):
+        return True
+    provider = name.split(":", 1)[0] if ":" in name else ""
+    secret = settings.openai_api_key if provider == "openai" else settings.anthropic_api_key
+    if provider not in {"openai", "anthropic"} or secret is None:
+        return False
+    return bool(secret.get_secret_value().strip())
+
+
+def database_reachable(settings: Settings) -> bool:
+    """One cheap query. A failure is False, and the URL is not logged."""
+    try:
+        with connection(settings.database_url) as conn:
+            conn.execute(text("SELECT 1"))
+    except Exception:
+        return False
+    return True
+
+
+def probe_ready(settings: Settings, *, database: bool, checkpointer: bool, mcp: bool) -> ReadyReport:
+    """Combine the flags. ``model_config`` is a local check."""
+    return ReadyReport(
+        database=database,
+        checkpointer=checkpointer,
+        mcp=mcp,
+        model_config=model_configured(settings),
+    )
+
+
+def runtime_deps(settings: Settings, loaded: LoadedTools) -> GraphDeps:
+    """Ports for the live graph. WRITE calls go through the open MCP session."""
+    secret = ""
+    if settings.approval_secret is not None:
+        secret = settings.approval_secret.get_secret_value()
+
+    def jobs() -> list[dict[str, Any]]:
+        # הרשימה מגיעה מהכלים המקומיים שהשרת MCP עוטף. הצומת עצמו סינכרוני
+        return [dict(item) for item in list_all_openings(settings)]
+
+    def evidence(query: str) -> list[dict[str, Any]]:
+        found = search_evidence(query, settings)
+        return [
+            {"evidence_id": hit.evidence_id, "score": hit.score, "text": hit.text, "source": hit.source}
+            for hit in found.hits
+        ]
+
+    def search(query: str) -> dict[str, Any]:
+        return dict(web_search(query, settings))
+
+    def links(urls: list[str]) -> dict[str, list[str]]:
+        return validate_links(urls, timeout=settings.link_check_timeout_seconds)
+
+    writes = {tool.name: WritePort(tool.name, tool.ainvoke) for tool in loaded.write}
+    return GraphDeps(
+        settings=settings,
+        light=create_model(settings, "light"),
+        main=create_model(settings, "main"),
+        list_jobs=jobs,
+        search_evidence=evidence,
+        web_search=search,
+        validate_links=links,
+        writes=writes,
+        store=PostgresApprovalStore(),
+        approval_secret=secret,
+    )
+
+
+def build_runtime_graph(settings: Settings, loaded: LoadedTools, checkpointer: Any) -> Any:
+    """Compile the graph while the checkpointer and the MCP session are open."""
+    return build_graph(runtime_deps(settings, loaded), checkpointer=checkpointer)
+
+
+class JobPilotService:
+    """Chat, resume, and read a thread. Callers pass decisions, not HTTP."""
+
+    def __init__(
+        self,
+        graph: Any,
+        *,
+        settings: Settings,
+        audit_rows: AuditReader | None = None,
+        wipe_profile: ProfileWiper | None = None,
+        ready: ReadyReport | None = None,
+    ) -> None:
+        """Keep the compiled graph. Tests pass readers so Postgres stays closed."""
+        self.graph = graph
+        self.settings = settings
+        self.ready = ready or ReadyReport(
+            database=False,
+            checkpointer=True,
+            mcp=False,
+            model_config=model_configured(settings),
+        )
+        self._audit_rows = audit_rows or (lambda: _read_audit(settings))
+        self._wipe_profile = wipe_profile or (lambda: _wipe(settings))
+
+    async def prepare_chat(self, thread_id: str | None) -> str:
+        """Issue a new thread, or refuse when the existing one is paused."""
+        if thread_id is None:
+            return uuid.uuid4().hex
+        snapshot = await self._require(thread_id)
+        if snapshot.interrupts:
+            raise ApprovalPendingError(thread_id)
+        return thread_id
+
+    async def prepare_resume(self, thread_id: str, decision: dict[str, Any]) -> None:
+        """Refuse a resume that does not match the card that is waiting."""
+        snapshot = await self._require(thread_id)
+        if not snapshot.interrupts:
+            raise NoPendingApprovalError(thread_id)
+        raw = _interrupt_value(snapshot.interrupts)
+        allowed = _allowed(raw)
+        if decision.get("type") not in allowed:
+            raise InvalidDecisionsError(thread_id)
+
+    async def stream(
+        self,
+        payload: Any,
+        thread_id: str,
+        *,
+        lang: Lang,
+        run_id: str | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Yield domain events. The API turns them into SSE."""
+        chosen = run_id or uuid.uuid4().hex
+        yield _event("start", {"thread_id": thread_id, "run_id": chosen}, chosen, thread_id)
+        interrupted = False
+        try:
+            async for update in self.graph.astream(payload, _config(thread_id), stream_mode="updates"):
+                if not isinstance(update, dict):
+                    continue
+                for node, value in update.items():
+                    if node == "__interrupt__":
+                        raw = _interrupt_value(value)
+                        yield _event("interrupt", public_interrupt(raw, thread_id, chosen), chosen, thread_id)
+                        interrupted = True
+                        break
+                    yield _event(
+                        "step",
+                        {"node": node, "label": _step_label(node, lang)},
+                        chosen,
+                        thread_id,
+                    )
+                    for evidence_id in _evidence_ids(value):
+                        yield _event("citation", {"evidence_id": evidence_id}, chosen, thread_id)
+                    answer = _answer_of(value)
+                    if answer:
+                        yield _event("token", {"text": answer}, chosen, thread_id)
+                if interrupted:
+                    break
+        except Exception as exc:
+            # רק שם הסוג. גוף ההודעה וכתובת בסיס לא נכתבים
+            logger.warning("stream failed type=%s", type(exc).__name__)
+            yield _event(
+                "error",
+                {"code": "internal_error", "message": t("error.internal", lang)},
+                chosen,
+                thread_id,
+            )
+            return
+        snapshot = await self.graph.aget_state(_config(thread_id))
+        # לפעמים העצירה נשמרת בצ'קפוינט בלי אירוע updates. בודקים גם שם
+        if not interrupted and snapshot.interrupts:
+            raw = _interrupt_value(snapshot.interrupts)
+            yield _event("interrupt", public_interrupt(raw, thread_id, chosen), chosen, thread_id)
+            return
+        if interrupted:
+            return
+        answer = str((snapshot.values or {}).get("answer") or "")
+        yield _event("done", {"answer": answer}, chosen, thread_id)
+
+    def chat_payload(self, message: str, thread_id: str, run_id: str, lang: Lang) -> dict[str, Any]:
+        """The graph input for a new user message."""
+        return {
+            "messages": [HumanMessage(content=message)],
+            "language": lang,
+            "thread_id": thread_id,
+            "run_id": run_id,
+        }
+
+    def resume_payload(self, decision: dict[str, Any]) -> Command:
+        """Continue the same thread with the card decision."""
+        return Command(resume=decision)
+
+    async def state(self, thread_id: str) -> dict[str, Any]:
+        """Where the thread stands. Reading does not call a model."""
+        snapshot = await self._require(thread_id)
+        values = snapshot.values or {}
+        pending = None
+        status = "completed"
+        if snapshot.interrupts:
+            raw = _interrupt_value(snapshot.interrupts)
+            pending = public_interrupt(raw, thread_id, str(values.get("run_id") or ""))
+            status = "clarification_required" if raw.get("type") == "clarify" else "approval_required"
+        elif values.get("errors"):
+            status = "error"
+        return {
+            "thread_id": thread_id,
+            "status": status,
+            "pending": pending,
+            "messages": _public_messages(values),
+            "answer": str(values.get("answer") or ""),
+        }
+
+    def audit(self) -> list[dict[str, object]]:
+        """Recent write outcomes. The reader is injected in tests."""
+        return self._audit_rows()
+
+    def wipe(self) -> dict[str, int]:
+        """Delete the profile bank and the tracker rows."""
+        return self._wipe_profile()
+
+    async def _require(self, thread_id: str) -> Any:
+        """The checkpoint, or an error when this id was never used."""
+        snapshot = await self.graph.aget_state(_config(thread_id))
+        if not _thread_exists(snapshot):
+            raise ThreadNotFoundError(thread_id)
+        return snapshot
+
+
+def public_interrupt(raw: dict[str, Any], thread_id: str, run_id: str) -> dict[str, Any]:
+    """The card the UI renders. Web pages are not added as experience."""
+    actions: list[dict[str, Any]] = []
+    writes = raw.get("writes")
+    if isinstance(writes, list):
+        for item in writes:
+            if not isinstance(item, dict):
+                continue
+            actions.append(
+                {
+                    "tool": item.get("tool"),
+                    "preview": str(item.get("label") or item.get("tool") or ""),
+                    "args": item.get("args") if isinstance(item.get("args"), dict) else {},
+                }
+            )
+    elif raw.get("tool"):
+        actions.append(
+            {
+                "tool": raw.get("tool"),
+                "preview": str(raw.get("tool")),
+                "args": raw.get("args") if isinstance(raw.get("args"), dict) else {},
+            }
+        )
+    card: dict[str, Any] = {
+        "type": raw.get("type"),
+        "thread_id": thread_id,
+        "run_id": run_id,
+        "actions": actions,
+        "allowed_decisions": _allowed(raw),
+    }
+    if raw.get("type") == "select_job":
+        card["jobs"] = raw.get("jobs") or []
+    if raw.get("type") == "clarify":
+        card["question"] = raw.get("question")
+    if raw.get("type") == "escalate":
+        card["issues"] = raw.get("issues") or []
+    return card
+
+
+def _config(thread_id: str) -> dict[str, Any]:
+    """LangGraph looks up the checkpoint by this id."""
+    return {"configurable": {"thread_id": thread_id}}
+
+
+def _event(name: str, data: dict[str, Any], run_id: str, thread_id: str) -> dict[str, Any]:
+    """One domain event. ``run_id`` is always present."""
+    body = {"run_id": run_id, "thread_id": thread_id, **data}
+    return {"event": name, "data": body}
+
+
+def _step_label(node: str, lang: Lang) -> str:
+    """Translated node name. An unknown node keeps its identifier."""
+    key = f"step.{node}"
+    try:
+        return t(key, lang)
+    except KeyError:
+        return node
+
+
+def _interrupt_value(value: Any) -> dict[str, Any]:
+    """The dict the node passed to interrupt()."""
+    item = value[0] if isinstance(value, (list, tuple)) and value else value
+    raw = getattr(item, "value", item)
+    if isinstance(raw, dict):
+        return raw
+    return {"type": "interrupt"}
+
+
+def _allowed(raw: dict[str, Any]) -> list[str]:
+    """Decisions the card accepts. Clarify has a single answer."""
+    listed = raw.get("allowed_decisions")
+    if isinstance(listed, list) and listed:
+        return [str(item) for item in listed]
+    options = raw.get("options")
+    if isinstance(options, list) and options:
+        return [str(item) for item in options]
+    if raw.get("type") == "clarify":
+        return ["answer"]
+    return []
+
+
+def _evidence_ids(value: Any) -> list[str]:
+    """Ids already stored on this update. A URL is not an id."""
+    found: list[str] = []
+    if isinstance(value, dict):
+        cited = value.get("evidence_ids")
+        if isinstance(cited, list):
+            found.extend(str(item) for item in cited if item and not str(item).startswith("http"))
+        for item in value.values():
+            found.extend(_evidence_ids(item))
+    elif isinstance(value, list):
+        for item in value:
+            found.extend(_evidence_ids(item))
+    return found
+
+
+def _answer_of(value: Any) -> str:
+    """The user-facing sentence on a node update, when it has one."""
+    if isinstance(value, dict) and isinstance(value.get("answer"), str):
+        return value["answer"]
+    return ""
+
+
+def _public_messages(values: dict[str, Any]) -> list[dict[str, str]]:
+    """Human and assistant text only."""
+    listed: list[dict[str, str]] = []
+    for message in values.get("messages") or []:
+        role = getattr(message, "type", "")
+        if role == "human":
+            name = "user"
+        elif role == "ai":
+            name = "assistant"
+        else:
+            continue
+        content = message.content
+        listed.append({"role": name, "content": content if isinstance(content, str) else str(content)})
+    return listed
+
+
+def _thread_exists(snapshot: Any) -> bool:
+    """A checkpoint was written for this id."""
+    if getattr(snapshot, "created_at", None):
+        return True
+    return bool(getattr(snapshot, "values", None))
+
+
+def _read_audit(settings: Settings) -> list[dict[str, object]]:
+    """Live audit rows. Tests replace this callable."""
+    with connection(settings.database_url) as conn:
+        return list_audit(conn)
+
+
+def _wipe(settings: Settings) -> dict[str, int]:
+    """Drop profile chunks and tracker rows. Job postings stay."""
+    chroma_deleted = delete_documents(settings)
+    with connection(settings.database_url) as conn:
+        tracker_deleted = delete_applications(conn)
+    return {"chroma_deleted": chroma_deleted, "tracker_deleted": tracker_deleted}

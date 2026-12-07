@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
 
@@ -12,6 +13,8 @@ from app.guardrails.untrusted import wrap_untrusted
 from app.rag.ingest import _normalize
 from app.rag.store import JOBS_COLLECTION, open_store
 from app.settings import Settings
+
+logger = logging.getLogger("jobpilot.rag")
 
 
 @dataclass(frozen=True)
@@ -67,7 +70,14 @@ def _retrieve(query: str, settings: Settings, bank: Chroma) -> EvidenceSearch:
         search_type="mmr",
         search_kwargs={"k": settings.rag_k, "fetch_k": fetch_k, "lambda_mult": 0.5},
     )
-    documents = retriever.invoke(normalized)
+    try:
+        documents = retriever.invoke(normalized)
+    except Exception as exc:
+        # אוסף שנבנה במודל אחר לא מפיל את הצ'אט. הדרישה נשארת חסרה
+        if type(exc).__name__ != "InvalidArgumentError":
+            raise
+        logger.warning("retrieval failed type=%s", type(exc).__name__)
+        return EvidenceSearch(status="missing", query=query, hits=[])
     embedder = bank.embeddings
     if embedder is None:
         return EvidenceSearch(status="missing", query=query, hits=[])

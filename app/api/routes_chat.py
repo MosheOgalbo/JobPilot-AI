@@ -1,0 +1,37 @@
+"""Chat and resume. Both stream, and both are checked before the first byte."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from typing import Annotated
+
+from fastapi import APIRouter, Depends
+from fastapi.sse import EventSourceResponse, ServerSentEvent
+
+from app.api.deps import ChatStart, ResumeStart, chat_gate, decision_dict, get_service, resume_gate
+from app.api.sse import as_sse
+from app.service import JobPilotService
+
+router = APIRouter()
+
+
+@router.post("/api/chat", response_class=EventSourceResponse)
+async def chat(
+    start: Annotated[ChatStart, Depends(chat_gate)],
+    service: Annotated[JobPilotService, Depends(get_service)],
+) -> AsyncIterator[ServerSentEvent]:
+    """Start or continue a thread and stream its steps."""
+    payload = service.chat_payload(start.body.message, start.thread_id, start.run_id, start.lang)
+    async for event in as_sse(service.stream(payload, start.thread_id, lang=start.lang, run_id=start.run_id)):
+        yield event
+
+
+@router.post("/api/threads/{thread_id}/resume", response_class=EventSourceResponse)
+async def resume(
+    start: Annotated[ResumeStart, Depends(resume_gate)],
+    service: Annotated[JobPilotService, Depends(get_service)],
+) -> AsyncIterator[ServerSentEvent]:
+    """Continue a paused thread with the decision from the card."""
+    payload = service.resume_payload(decision_dict(start.body))
+    async for event in as_sse(service.stream(payload, start.thread_id, lang=start.lang, run_id=start.run_id)):
+        yield event

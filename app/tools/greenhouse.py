@@ -25,6 +25,13 @@ class Opening:
     posting: JobPosting
 
 
+def list_all_openings(settings: Settings) -> list[dict[str, object]]:
+    """Every opening the current source knows. Fixtures skip the board-token filter."""
+    # במצב דוגמה מחזירים את כל הקבצים, גם אם הלוח לא ברשימת GREENHOUSE
+    items = _fixtures() if settings.jobs_source == "fixtures" else _live_boards(settings)
+    return [_public(item) for item in items]
+
+
 def list_openings(board_token: str, settings: Settings) -> dict[str, object]:
     """List openings for one board. An unknown board asks for a pasted description."""
     raise_if_planned("greenhouse_list_jobs")

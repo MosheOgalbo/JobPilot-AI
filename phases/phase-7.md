@@ -30,9 +30,9 @@ HTML + vanilla JS, RTL-aware. `<html lang>` and `dir` switch with the language t
 Extra E22: focus management on the approval card, `aria-live` for streamed text, keyboard-operable buttons.
 
 ## Checklist
-- [ ] `service.py` and `api/*` (all endpoints, SSE, errors, rate limit, health/ready).
-- [ ] Static UI with RTL, language toggle, and the approval card.
-- [ ] API tests: SSE order, resume, 409 while pending, he/en errors, `/ready`, rate limit.
+- [x] `service.py` and `api/*` (all endpoints, SSE, errors, rate limit, health/ready).
+- [x] Static UI with RTL, language toggle, and the approval card.
+- [x] API tests: SSE order, resume, 409 while pending, he/en errors, `/ready`, rate limit.
 
 ## Acceptance
 Start `make run`, curl `/health`, `/ready`, and drive one chat through `curl -N` showing SSE events including an `interrupt` and the resume. A screenshot or textual description of the Hebrew RTL page is optional; state honestly if you could not open a browser.

@@ -82,6 +82,24 @@ def test_evidence_tool_splits_text_from_ids(tmp_path: Path, monkeypatch: pytest.
     assert "evidence_id" not in str(result.content)
 
 
+def test_a_vector_mismatch_is_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A collection built by another embedding model does not crash the chat."""
+    settings = _settings(tmp_path)
+    index_profile(settings)
+
+    class InvalidArgumentError(Exception):
+        """Same name Chroma raises when the vector width does not match."""
+
+    class Broken:
+        def invoke(self, _query: str) -> list[object]:
+            raise InvalidArgumentError("dimension")
+
+    monkeypatch.setattr("langchain_chroma.Chroma.as_retriever", lambda self, **kwargs: Broken())
+    found = search_evidence("pytest", settings)
+    assert found.status == "missing"
+    assert found.hits == []
+
+
 def test_job_postings_are_indexed_apart_from_profile_evidence(tmp_path: Path) -> None:
     """Civil-service tenders live in their own collection. A second index changes nothing."""
     settings = _settings(tmp_path)

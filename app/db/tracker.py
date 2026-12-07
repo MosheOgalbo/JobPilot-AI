@@ -60,6 +60,13 @@ def list_applications(conn: Connection) -> list[dict[str, object]]:
     return [dict(row) for row in rows]
 
 
+def delete_applications(conn: Connection) -> int:
+    """Remove every tracker row. The caller is the privacy wipe."""
+    # מחיקה אחת של כל המעקב. אין כאן סינון לפי משתמש כי זה שרת ליחיד
+    result = conn.execute(text("DELETE FROM applications"))
+    return int(result.rowcount or 0)
+
+
 def count_applications(conn: Connection) -> int:
     """How many tracker rows exist."""
     value = conn.execute(text("SELECT count(*) FROM applications")).scalar_one()

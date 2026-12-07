@@ -43,6 +43,39 @@ def append_audit(conn: Connection, event: AuditEvent) -> None:
     )
 
 
+def list_audit(conn: Connection, *, limit: int = 50) -> list[dict[str, object]]:
+    """Recent rows for the audit screen. ``detail`` stays in the database."""
+    # לא מחזירים את detail: הוא כבר מצונזר, אבל המסך צריך רק מה קרה
+    capped = max(1, min(limit, 100))
+    rows = (
+        conn.execute(
+            text(
+                """
+                SELECT tool_name, outcome, thread_id, ts
+                FROM audit_log
+                ORDER BY id DESC
+                LIMIT :limit
+                """
+            ),
+            {"limit": capped},
+        )
+        .mappings()
+        .all()
+    )
+    listed: list[dict[str, object]] = []
+    for row in rows:
+        stamp = row["ts"]
+        listed.append(
+            {
+                "tool_name": row["tool_name"],
+                "outcome": row["outcome"],
+                "thread_id": row["thread_id"],
+                "ts": stamp.isoformat() if hasattr(stamp, "isoformat") else str(stamp),
+            }
+        )
+    return listed
+
+
 def count_audit(conn: Connection, *, run_id: str | None = None) -> int:
     """Count audit rows, optionally for one run."""
     if run_id is None:

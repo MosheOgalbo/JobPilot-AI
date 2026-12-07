@@ -6,6 +6,8 @@ import asyncio
 import shlex
 import sys
 import warnings
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,9 +37,22 @@ def server_config(settings: Settings) -> dict[str, Any]:
 
 async def load_tools(settings: Settings, target: Any | None = None) -> LoadedTools:
     """Discover tools, classify the final names, and wrap only the READ tools."""
+    async with open_mcp(settings, target) as loaded:
+        return loaded
+
+
+@asynccontextmanager
+async def open_mcp(settings: Settings, target: Any | None = None) -> AsyncIterator[LoadedTools]:
+    """Keep the MCP session open. Callers use the tools before leaving the block."""
+    # היציאה מה-with סוגרת את התהליך. הכלים לא חיים אחריה
     chosen = server_config(settings) if target is None else target
     async with MCPAdapter(chosen) as adapter:
         discovered = await adapter.list_tools()
+        yield _classify(discovered, settings)
+
+
+def _classify(discovered: list[BaseTool], settings: Settings) -> LoadedTools:
+    """Split the session tools. READ tools get the timeout policy. WRITE tools do not."""
     read: list[BaseTool] = []
     write: list[BaseTool] = []
     for tool in discovered:

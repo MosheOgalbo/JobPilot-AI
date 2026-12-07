@@ -27,8 +27,14 @@ def clarify(state: JobPilotState) -> dict[str, Any]:
     """Ask one question. The answer comes back as the next user message."""
     # רק טקסט. אין קריאת כלי לפני ה-interrupt, והשורה הזו רצה שוב ב-resume
     question = t("clarify.question", language_of(state))
-    answer = interrupt({"type": "clarify", "question": question})
-    text = answer if isinstance(answer, str) else str(answer.get("text") if isinstance(answer, dict) else answer)
+    answer = interrupt({"type": "clarify", "question": question, "allowed_decisions": ["answer"]})
+    # ה-API שולח value. בדיקות ישנות שולחות מחרוזת או text.
+    if isinstance(answer, str):
+        text = answer
+    elif isinstance(answer, dict):
+        text = str(answer.get("text") or answer.get("value") or "")
+    else:
+        text = str(answer)
     return {"messages": [human(text)], "completed": ["clarify"]}
 
 

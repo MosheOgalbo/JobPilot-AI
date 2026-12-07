@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>JobPilot</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;600&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="top">
+      <h1 id="title">JobPilot</h1>
+      <button type="button" id="language" class="lang">English</button>
+    </header>
+    <main>
+      <ol id="log" class="log" aria-live="polite"></ol>
+      <section id="card" class="card" hidden></section>
+      <form id="composer" class="composer">
+        <label class="visually-hidden" id="prompt-label" for="message">message</label>
+        <textarea id="message" name="message" rows="3" required maxlength="4000" dir="auto"></textarea>
+        <button type="submit" id="send">שליחה</button>
+      </form>
+    </main>
+    <script src="/static/app.js"></script>
+  </body>
+</html>
