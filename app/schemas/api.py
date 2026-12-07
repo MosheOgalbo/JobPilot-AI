@@ -15,6 +15,7 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     thread_id: str | None = Field(default=None, min_length=1, max_length=100)
     lang: Literal["he", "en"] | None = None
+    user_id: str | None = Field(default=None, min_length=1, max_length=80, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 
 class Decision(BaseModel):
@@ -34,6 +35,7 @@ class ResumeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     decision: Decision
+    user_id: str | None = Field(default=None, min_length=1, max_length=80, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 
 class ErrorBody(BaseModel):

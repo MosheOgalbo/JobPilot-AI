@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from app.api.deps import error_lang, get_service, get_settings_dep
+from app.api.deps import error_lang, get_service, get_settings_dep, request_profile
 from app.i18n.catalog import Lang, error_text, messages
 from app.service import JobPilotService
 from app.settings import Settings
@@ -50,9 +50,23 @@ async def thread_state(
 
 
 @router.get("/api/memory")
-def memory(service: Annotated[JobPilotService, Depends(get_service)]) -> dict[str, object]:
-    """Long-term facts for the local user. This does not call a model."""
-    return service.memory_view()
+def memory(
+    request: Request,
+    service: Annotated[JobPilotService, Depends(get_service)],
+    settings: Annotated[Settings, Depends(get_settings_dep)],
+) -> dict[str, object]:
+    """Long-term facts for the caller. This does not call a model."""
+    return service.memory_view(request_profile(request, settings))
+
+
+@router.get("/api/usage")
+def usage(
+    request: Request,
+    service: Annotated[JobPilotService, Depends(get_service)],
+    settings: Annotated[Settings, Depends(get_settings_dep)],
+) -> dict[str, object]:
+    """Cost and run count for the caller. This does not call a model."""
+    return service.usage_view(request_profile(request, settings))
 
 
 @router.get("/api/audit")

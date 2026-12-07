@@ -9,6 +9,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from app.api.main import create_app
+from app.db.usage import MemoryUsage
 from app.graph.builder import build_graph
 from app.rag.ingest import index_profile
 from app.rag.store import delete_documents
@@ -146,6 +147,49 @@ def test_errors_follow_the_request_language() -> None:
     assert invalid.status_code == 422
     assert invalid.json()["code"] == "invalid_request"
     assert "התשובה" in invalid.json()["message"] or "לא" in invalid.json()["message"]
+
+
+def test_each_user_has_a_separate_usage_total() -> None:
+    """Each caller is billed for their own runs. Another id stays at zero."""
+    ports, _writers = deps_for(intent("apply"), intent("apply"), intent("apply"), cost_per_call=0.02)
+    graph = build_graph(ports)
+    chosen = settings()
+    service = JobPilotService(
+        graph,
+        settings=chosen,
+        usage=MemoryUsage(),
+        audit_rows=lambda: [],
+        wipe_profile=lambda: {"chroma_deleted": 0, "tracker_deleted": 0},
+        ready=ReadyReport(database=True, checkpointer=True, mcp=True, model_config=True),
+    )
+    client = TestClient(create_app(service=service, settings=chosen))
+    with client:
+        first = client.post("/api/chat", json={"message": "Find a backend job", "user_id": "user-a"})
+        other = client.post("/api/chat", json={"message": "Find a backend job", "user_id": "user-b"})
+        again = client.post("/api/chat", json={"message": "Find a backend job", "user_id": "user-a"})
+        usage_a = client.get("/api/usage", headers={"x-jobpilot-user": "user-a"})
+        usage_b = client.get("/api/usage", headers={"x-jobpilot-user": "user-b"})
+        usage_c = client.get("/api/usage", headers={"x-jobpilot-user": "user-c"})
+    assert first.status_code == 200
+    assert other.status_code == 200
+    assert again.status_code == 200
+    assert usage_a.json() == {"profile_id": "user-a", "cost_usd": 0.04, "model_calls": 2, "run_count": 2}
+    assert usage_b.json() == {"profile_id": "user-b", "cost_usd": 0.02, "model_calls": 1, "run_count": 1}
+    assert usage_c.json()["run_count"] == 0
+    assert usage_c.json()["cost_usd"] == 0.0
+
+
+def test_rate_limit_is_counted_per_user() -> None:
+    """One user's second call can be limited while another user still has a token."""
+    client, _writers, _wiped = _client(rate=1)
+    with client:
+        own = client.post("/api/chat", json={"message": "Find a backend job", "user_id": "user-a"})
+        blocked = client.post("/api/chat", json={"message": "Find a backend job", "user_id": "user-a"})
+        other = client.post("/api/chat", json={"message": "Find a backend job", "user_id": "user-b"})
+    assert own.status_code == 200
+    assert blocked.status_code == 429
+    assert blocked.json()["code"] == "rate_limited"
+    assert other.status_code == 200
 
 
 def test_rate_limit_uses_the_bucket() -> None:

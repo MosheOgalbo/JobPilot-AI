@@ -33,6 +33,7 @@
   "ui.language": "עברית",
   "ui.new_chat": "New chat",
   "ui.memory": "Remembered",
+  "ui.usage": "Your usage: {cost} USD, {runs} runs, {calls} model calls",
   "ui.thinking": "One moment...",
   "status.clarify": "I need one detail before I continue.",
   "status.searching": "Looking for matching jobs.",

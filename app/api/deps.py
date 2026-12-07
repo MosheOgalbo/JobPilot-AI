@@ -13,7 +13,7 @@ from app.errors import RateLimitError
 from app.i18n.catalog import Lang
 from app.i18n.language import resolve_language
 from app.schemas.api import ChatRequest, ResumeRequest
-from app.service import JobPilotService
+from app.service import JobPilotService, resolve_profile_id
 from app.settings import Settings
 
 
@@ -25,6 +25,7 @@ class ChatStart:
     body: ChatRequest
     lang: Lang
     run_id: str
+    profile_id: str
 
 
 @dataclass(frozen=True)
@@ -59,6 +60,19 @@ def client_key(request: Request) -> str:
     return request.client.host or "local"
 
 
+def bucket_key(request: Request, profile_id: str | None) -> str:
+    """One bucket per user when the caller sent an id. Otherwise the address."""
+    if profile_id:
+        return "user:" + profile_id
+    return client_key(request)
+
+
+def request_profile(request: Request, settings: Settings, explicit: str | None = None) -> str:
+    """Body id, then the header, then the single configured user."""
+    raw = explicit if explicit else request.headers.get("x-jobpilot-user")
+    return resolve_profile_id(raw, settings.profile_id)
+
+
 def request_lang(request: Request, settings: Settings, explicit: str | None, text: str) -> Lang:
     """Body ``lang`` wins, then Accept-Language, then the configured default."""
     if explicit in {"he", "en"}:
@@ -80,11 +94,12 @@ async def chat_gate(
 ) -> ChatStart:
     """Rate-limit and reject a paused thread before any byte of the stream."""
     # 429 ו-409 חייבים לצאת מכאן. בתוך הזרם כבר אי אפשר לשנות את הסטטוס
-    if not limiter.allow(client_key(request)):
+    profile_id = request_profile(request, settings, body.user_id)
+    if not limiter.allow(bucket_key(request, profile_id)):
         raise RateLimitError()
     thread_id = await service.prepare_chat(body.thread_id)
     lang = request_lang(request, settings, body.lang, body.message)
-    return ChatStart(thread_id=thread_id, body=body, lang=lang, run_id=uuid.uuid4().hex)
+    return ChatStart(thread_id=thread_id, body=body, lang=lang, run_id=uuid.uuid4().hex, profile_id=profile_id)
 
 
 async def resume_gate(
@@ -96,7 +111,8 @@ async def resume_gate(
     limiter: Annotated[TokenBucketLimiter, Depends(get_limiter)],
 ) -> ResumeStart:
     """Rate-limit and check the waiting card before the stream."""
-    if not limiter.allow(client_key(request)):
+    profile_id = request_profile(request, settings, body.user_id)
+    if not limiter.allow(bucket_key(request, profile_id)):
         raise RateLimitError()
     decision = body.decision.model_dump(exclude_none=True)
     await service.prepare_resume(thread_id, decision)

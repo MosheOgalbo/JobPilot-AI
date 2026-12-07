@@ -21,7 +21,9 @@ async def chat(
     service: Annotated[JobPilotService, Depends(get_service)],
 ) -> AsyncIterator[ServerSentEvent]:
     """Start or continue a thread and stream its steps."""
-    payload = service.chat_payload(start.body.message, start.thread_id, start.run_id, start.lang)
+    payload = service.chat_payload(
+        start.body.message, start.thread_id, start.run_id, start.lang, start.profile_id
+    )
     async for event in as_sse(service.stream(payload, start.thread_id, lang=start.lang, run_id=start.run_id)):
         yield event
 

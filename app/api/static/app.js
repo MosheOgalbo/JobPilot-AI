@@ -7,9 +7,15 @@ const send = document.querySelector("#send");
 const languageButton = document.querySelector("#language");
 const freshButton = document.querySelector("#fresh");
 const memoryNote = document.querySelector("#memory");
+const usageNote = document.querySelector("#usage");
 const title = document.querySelector("#title");
 
 let lang = localStorage.getItem("jobpilot-lang") || "he";
+let userId = localStorage.getItem("jobpilot-user");
+if (!userId) {
+  userId = crypto.randomUUID();
+  localStorage.setItem("jobpilot-user", userId);
+}
 let catalog = {};
 let threadId = localStorage.getItem("jobpilot-thread");
 let waiting = false;
@@ -62,16 +68,39 @@ function showMemory(items) {
   memoryNote.textContent = `${text("ui.memory")}: ${items.join(" · ")}`;
 }
 
+function userHeaders(extra) {
+  return Object.assign({ "x-jobpilot-user": userId }, extra || {});
+}
+
+function showUsage(data) {
+  if (!data) {
+    usageNote.hidden = true;
+    return;
+  }
+  usageNote.hidden = false;
+  usageNote.textContent = text("ui.usage")
+    .replace("{cost}", Number(data.cost_usd || 0).toFixed(4))
+    .replace("{runs}", String(data.run_count || 0))
+    .replace("{calls}", String(data.model_calls || 0));
+}
+
 async function loadMemory() {
-  const response = await fetch("/api/memory");
+  const response = await fetch("/api/memory", { headers: userHeaders() });
   if (!response.ok) return;
   const data = await response.json();
   showMemory(data.items || []);
+  await loadUsage();
+}
+
+async function loadUsage() {
+  const response = await fetch("/api/usage", { headers: userHeaders() });
+  if (!response.ok) return;
+  showUsage(await response.json());
 }
 
 async function restoreThread() {
   if (!threadId) return;
-  const response = await fetch(`/api/threads/${threadId}`);
+  const response = await fetch(`/api/threads/${threadId}`, { headers: userHeaders() });
   if (!response.ok) {
     localStorage.removeItem("jobpilot-thread");
     threadId = null;
@@ -192,7 +221,7 @@ async function choose(kind, data) {
     decision.args = { subject, body: subject + " — edited draft" };
   }
   hideCard();
-  await post(`/api/threads/${threadId}/resume`, { decision });
+  await post(`/api/threads/${threadId}/resume`, { decision, user_id: userId });
 }
 
 form.addEventListener("submit", async (event) => {
@@ -205,7 +234,7 @@ form.addEventListener("submit", async (event) => {
   if (!content || waiting) return;
   message.value = "";
   addBubble("user", content);
-  const body = { message: content, lang };
+  const body = { message: content, lang, user_id: userId };
   if (threadId) body.thread_id = threadId;
   await post("/api/chat", body);
 });
@@ -220,6 +249,7 @@ async function post(url, body) {
         "content-type": "application/json",
         accept: "text/event-stream",
         "accept-language": lang,
+        "x-jobpilot-user": userId,
       },
       body: JSON.stringify(body),
     });

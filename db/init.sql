@@ -68,3 +68,19 @@ CREATE TABLE IF NOT EXISTS user_memory (
     UNIQUE (profile_id, memory_key)
 );
 CREATE INDEX IF NOT EXISTS idx_user_memory_profile ON user_memory (profile_id);
+-- Running cost for one profile. A later turn adds only the new part of a thread.
+CREATE TABLE IF NOT EXISTS user_usage (
+    profile_id   TEXT PRIMARY KEY,
+    cost_usd     DOUBLE PRECISION NOT NULL DEFAULT 0,
+    model_calls  INTEGER NOT NULL DEFAULT 0,
+    run_count    INTEGER NOT NULL DEFAULT 0,
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- High-water mark of one thread, so the same checkpoint is not billed twice.
+CREATE TABLE IF NOT EXISTS thread_usage (
+    thread_id    TEXT PRIMARY KEY,
+    profile_id   TEXT NOT NULL,
+    cost_usd     DOUBLE PRECISION NOT NULL DEFAULT 0,
+    model_calls  INTEGER NOT NULL DEFAULT 0,
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);

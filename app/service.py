@@ -18,6 +18,7 @@ from app.db.memory import MemoryPort, MemoryTurn, delete_memory, facts_from_stat
 from app.db.schema import apply_schema
 from app.db.session import connection
 from app.db.tracker import delete_applications
+from app.db.usage import UsagePort, delete_usage, resolve_profile_id
 from app.errors import ApprovalPendingError, InvalidDecisionsError, NoPendingApprovalError, ThreadNotFoundError
 from app.graph.builder import build_graph
 from app.graph.deps import GraphDeps, WritePort
@@ -154,11 +155,13 @@ class JobPilotService:
         wipe_profile: ProfileWiper | None = None,
         ready: ReadyReport | None = None,
         memory: MemoryPort | None = None,
+        usage: UsagePort | None = None,
     ) -> None:
         """Keep the compiled graph. Tests pass readers so Postgres stays closed."""
         self.graph = graph
         self.settings = settings
         self._memory = memory
+        self._usage = usage
         self.ready = ready or ReadyReport(
             database=False,
             checkpointer=True,
@@ -256,6 +259,7 @@ class JobPilotService:
         finally:
             await self._write_run(chosen, thread_id, nodes, paused, error_name, before, payload)
             await self._remember(thread_id, payload)
+            await self._account(thread_id)
 
     async def _write_run(
         self,
@@ -338,9 +342,37 @@ class JobPilotService:
             )
         )
 
-    def chat_payload(self, message: str, thread_id: str, run_id: str, lang: Lang) -> dict[str, Any]:
+    async def _account(self, thread_id: str) -> None:
+        """Add this turn's new cost to the user who owns the thread."""
+        if self._usage is None:
+            return
+        try:
+            snapshot = await self.graph.aget_state(_config(thread_id))
+        except Exception as exc:
+            logger.warning("usage snapshot failed type=%s", type(exc).__name__)
+            return
+        values = dict(snapshot.values or {})
+        if not values:
+            return
+        profile_id = str(values.get("profile_id") or self.settings.profile_id)
+        # הסכום במצב הוא כל השיחה. הפנקס מוסיף רק את מה שעוד לא חויב
+        self._usage.add(
+            profile_id,
+            thread_id,
+            float(values.get("cost_usd") or 0),
+            int(values.get("model_calls") or 0),
+        )
+
+    def chat_payload(
+        self,
+        message: str,
+        thread_id: str,
+        run_id: str,
+        lang: Lang,
+        profile_id: str | None = None,
+    ) -> dict[str, Any]:
         """The graph input for a new user message, plus memory when a store is attached."""
-        profile_id = self.settings.profile_id
+        profile_id = resolve_profile_id(profile_id, self.settings.profile_id)
         payload: dict[str, Any] = {
             "messages": [HumanMessage(content=message)],
             "language": lang,
@@ -391,12 +423,25 @@ class JobPilotService:
             "user_memory": remembered,
         }
 
-    def memory_view(self) -> dict[str, object]:
-        """Long-term lines for this local user. An empty store returns no items."""
-        profile_id = self.settings.profile_id
+    def memory_view(self, profile_id: str | None = None) -> dict[str, object]:
+        """Long-term lines for one user. An empty store returns no items."""
+        chosen = resolve_profile_id(profile_id, self.settings.profile_id)
         if self._memory is None:
-            return {"profile_id": profile_id, "items": []}
-        return {"profile_id": profile_id, "items": self._memory.recall("", profile_id).lines}
+            return {"profile_id": chosen, "items": []}
+        return {"profile_id": chosen, "items": self._memory.recall("", chosen).lines}
+
+    def usage_view(self, profile_id: str | None = None) -> dict[str, object]:
+        """Cost, model calls, and finished runs for one user."""
+        chosen = resolve_profile_id(profile_id, self.settings.profile_id)
+        if self._usage is None:
+            return {"profile_id": chosen, "cost_usd": 0.0, "model_calls": 0, "run_count": 0}
+        totals = self._usage.read(chosen)
+        return {
+            "profile_id": totals.profile_id,
+            "cost_usd": totals.cost_usd,
+            "model_calls": totals.model_calls,
+            "run_count": totals.run_count,
+        }
 
     def audit(self) -> list[dict[str, object]]:
         """Recent write outcomes. The reader is injected in tests."""
@@ -564,4 +609,5 @@ def _wipe(settings: Settings) -> dict[str, int]:
         apply_schema(conn)
         tracker_deleted = delete_applications(conn)
         removed = delete_memory(conn)
+        removed.update(delete_usage(conn))
     return {"chroma_deleted": chroma_deleted, "tracker_deleted": tracker_deleted, **removed}
