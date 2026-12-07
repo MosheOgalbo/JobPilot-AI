@@ -42,6 +42,24 @@ def insert_application(conn: Connection, row: Application) -> bool:
     return result.rowcount == 1
 
 
+def list_applications(conn: Connection) -> list[dict[str, str | None]]:
+    """Return tracker rows in insert order. The text is already free of secrets."""
+    rows = (
+        conn.execute(
+            text(
+                """
+                SELECT job_id, company, title, status, draft_ref
+                FROM applications
+                ORDER BY id
+                """
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [dict(row) for row in rows]
+
+
 def count_applications(conn: Connection) -> int:
     """How many tracker rows exist."""
     value = conn.execute(text("SELECT count(*) FROM applications")).scalar_one()
