@@ -48,11 +48,11 @@ Validators (non-negotiable):
 - Eval cases later (Phase 8): `evals/cases/hebrew_ner.jsonl` from `data/fixtures/hebrew_posts.jsonl` (30–50 labelled snippets). Target ≥ 80% precision is a **target, not a result**.
 
 ## Checklist
-- [ ] Pydantic models with the validators above.
-- [ ] i18n (he/en JSON, `t`, detection, resolve) + key-parity test.
-- [ ] Guardrails (untrusted wrapper, PII redaction, evidence validator stub).
-- [ ] NLP chain + `rules` + Melingo adapter + optional providers.
-- [ ] Prompts v1 (he/en) and `loader.py`.
+- [x] Pydantic models with the validators above.
+- [x] i18n (he/en JSON, `t`, detection, resolve) + key-parity test.
+- [x] Guardrails (untrusted wrapper, PII redaction, evidence validator stub).
+- [x] NLP chain + `rules` + Melingo adapter + optional providers.
+- [x] Prompts v1 (he/en) and `loader.py`.
 
 ## Acceptance
 Key-parity test; detection tests; NLP chain tests including "first provider raises → falls through" and "all fail → raw text, `failed`"; guardrail tests including the injection wrapper; `JobFit`/`ApplicationDraft` validators reject unsupported claims.
