@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from typing import Annotated
 
+from fastmcp.tools.base import ToolResult
+
 from app.guardrails.untrusted import wrap_untrusted
 from app.mcp.instance import mcp
 from app.nlp.hebrew_nlp import analyze
+from app.rag.retriever import search_evidence
 from app.settings import get_settings
-from app.tools.evidence import evidence_search as search_evidence
+from app.tools.evidence import guard_evidence_search
 from app.tools.greenhouse import get_opening, list_openings
 from app.tools.job_parser import parse_job_description as parse_pasted
 from app.tools.links import validate_links as check_links
@@ -54,9 +57,18 @@ def hebrew_nlp_analyze(
 @mcp.tool
 def evidence_search(
     query: Annotated[str, "Skill or requirement to look up in the evidence bank"],
-) -> dict[str, object]:
+) -> ToolResult:
     """READ: search the evidence bank. No hit means the requirement is missing."""
-    return search_evidence(query)
+    # הטקסט למודל. המזהים והציונים נשארים ב-structured_content לאפליקציה.
+    guard_evidence_search(query)
+    found = search_evidence(query, get_settings())
+    return ToolResult(
+        content=found.model_text(),
+        structured_content={
+            "status": found.status,
+            "matches": [{"evidence_id": hit.evidence_id, "score": hit.score} for hit in found.hits],
+        },
+    )
 
 
 @mcp.tool

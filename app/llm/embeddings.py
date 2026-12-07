@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import hashlib
+import math
+import re
 
 from langchain_core.embeddings import Embeddings
 
 from app.llm.factory import resolve_api_key
 from app.settings import Settings
 
-# שמונה מספרים מספיקים לבדיקה שהטקסט נכנס לווקטור. זה לא מודל שפה.
-_DIMENSIONS = 8
+# שקית מילים לדטרמיניזם. זה לא מודל שפה ולא embedding מאומן.
+_DIMENSIONS = 256
+_TOKEN = re.compile(r"[\w\u0590-\u05FF]+")
+_HEBREW_PREFIX = re.compile(r"^[ובלמהש](?=[\u0590-\u05FF]{3,})")
 
 
 class OfflineHashEmbeddings(Embeddings):
-    """Hash text into a fixed vector. Not AI, and not a similarity model."""
+    """Bag-of-words hash. Not AI. Same tokens land in the same buckets."""
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         """Embed each document on its own. Order is preserved."""
@@ -25,10 +29,18 @@ class OfflineHashEmbeddings(Embeddings):
         return self._embed(text)
 
     def _embed(self, text: str) -> list[float]:
-        """Map text to ``_DIMENSIONS`` floats in ``[0, 1]``."""
+        """Hash tokens into a unit vector so cosine reflects shared words."""
         # אותו טקסט תמיד נותן אותו וקטור, בלי רשת
-        digest = hashlib.sha256(text.encode("utf-8")).digest()
-        return [byte / 255.0 for byte in digest[:_DIMENSIONS]]
+        vector = [0.0] * _DIMENSIONS
+        for token in _TOKEN.findall(text.lower()):
+            # תחילית עברית אחת יורדת כדי ש"בעברית" ו"עברית" ייפגשו
+            token = _HEBREW_PREFIX.sub("", token)
+            if len(token) < 2:
+                continue
+            bucket = int(hashlib.md5(token.encode()).hexdigest(), 16) % _DIMENSIONS
+            vector[bucket] += 1.0
+        norm = math.sqrt(sum(value * value for value in vector)) or 1.0
+        return [value / norm for value in vector]
 
 
 def create_embeddings(settings: Settings) -> Embeddings:

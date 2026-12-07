@@ -19,9 +19,9 @@ Do **only this phase**. Core rule is already applied.
 - The sample profile must be **anonymous and fictional**; never put real personal data into the repo.
 
 ## Checklist
-- [ ] `data/profile/` (anonymous, fictional): `cv.md`, `projects/*.md`, `achievements.md`, `skills_matrix.csv`.
-- [ ] `rag/{ingest,chunking,store,retriever}.py`.
-- [ ] Seed indexing + `evidence_search` MCP tool (not a stub).
+- [x] `data/profile/` (anonymous, fictional): `cv.md`, `projects/*.md`, `achievements.md`, `skills_matrix.csv`.
+- [x] `rag/{ingest,chunking,store,retriever}.py`.
+- [x] Seed indexing + `evidence_search` MCP tool (not a stub).
 
 ## Acceptance
 Ingest twice → second run re-indexes 0 chunks (show counts); Hebrew chunks are normalized before indexing; retrieval returns `evidence_id`s; below-threshold ⇒ `missing`; validator rejects an unknown id.

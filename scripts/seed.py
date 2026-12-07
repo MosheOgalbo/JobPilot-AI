@@ -1,7 +1,7 @@
-"""Idempotent seed for sample jobs and a few tracker rows.
+"""Idempotent seed for sample jobs, tracker rows, and the evidence bank.
 
-Running this twice inserts nothing the second time. The profile index is a
-hook for Phase 5 and does no work yet.
+Running this twice inserts nothing the second time. The profile index reports
+0 changed chunks when the text is already stored.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from app.db.job_postings import JobPostingRow, count_job_postings, insert_job_po
 from app.db.schema import apply_schema
 from app.db.session import connection
 from app.db.tracker import Application, count_applications, insert_application
+from app.settings import Settings
 
 # משרות בדיוניות. אין כאן אנשים אמיתיים, מיילים, או חברות אמיתיות.
 _JOBS: tuple[JobPostingRow, ...] = (
@@ -75,10 +76,14 @@ _APPLICATIONS: tuple[Application, ...] = (
 )
 
 
-def profile_index_hook() -> int:
-    """Phase 5 indexes the anonymous profile. Nothing is read or written here."""
-    # השארנו נקודת חיבור כדי שהזריעה לא תצטרך להשתנות כשהאינדקס יגיע
-    return 0
+def profile_index_hook(settings: Settings | None = None) -> int:
+    """Index the anonymous profile. A second call changes 0 chunks when nothing moved."""
+    # בלי הגדרות מפורשות משתמשים ב-EMBEDDING_MODEL מהסביבה
+    from app.rag.ingest import index_profile
+    from app.settings import get_settings
+
+    chosen = settings if settings is not None else get_settings()
+    return index_profile(chosen)
 
 
 def main() -> int:
@@ -92,7 +97,7 @@ def main() -> int:
     indexed = profile_index_hook()
     print(f"job_postings inserted {new_jobs} total {jobs}")
     print(f"applications inserted {new_applications} total {applications}")
-    print(f"profile_index {indexed}")
+    print(f"profile_index changed {indexed}")
     return 0
 
 

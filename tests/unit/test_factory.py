@@ -124,7 +124,7 @@ def test_offline_embeddings_are_deterministic() -> None:
     first = embedder.embed_query("python")
     assert first == embedder.embed_query("python")
     assert first != embedder.embed_query("java")
-    assert len(first) == 8
+    assert len(first) == 256
 
 
 def test_cost_table_is_an_estimate_not_an_invoice() -> None:

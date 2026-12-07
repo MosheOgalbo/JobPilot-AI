@@ -1,1 +1,1 @@
-"""Package placeholder for a later phase."""
+"""Evidence bank: chunk the anonymous profile, index it, and retrieve citations."""

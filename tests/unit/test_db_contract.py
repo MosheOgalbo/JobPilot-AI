@@ -1,4 +1,4 @@
-"""The pilot database file stays small, and the profile hook does no work yet."""
+"""The pilot database file stays small. Profile indexing is covered with the evidence bank."""
 
 from __future__ import annotations
 
@@ -31,6 +31,6 @@ def test_schema_keeps_the_idempotency_key_and_the_job_table() -> None:
     assert "CREATE TABLE IF NOT EXISTS audit_log" in sql
 
 
-def test_profile_index_hook_is_still_empty() -> None:
-    """Phase 5 owns the profile index. The seed hook returns zero."""
-    assert profile_index_hook() == 0
+def test_profile_index_hook_accepts_settings() -> None:
+    """The seed can index with an explicit settings object, including the offline embedder."""
+    assert "settings" in profile_index_hook.__annotations__

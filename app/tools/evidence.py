@@ -1,17 +1,11 @@
-"""Evidence search stub. Phase 5 replaces this with the Chroma bank."""
+"""Fault gate for evidence search. The bank itself lives in ``app.rag``."""
 
 from __future__ import annotations
 
-from app.guardrails.untrusted import wrap_untrusted
 from app.tools.faults import raise_if_planned
 
 
-def evidence_search(query: str) -> dict[str, object]:
-    """Return no hits. A requirement with no evidence stays ``missing``."""
+def guard_evidence_search(query: str) -> str:
+    """Raise a planned fault before the bank is opened. The query is unchanged."""
     raise_if_planned("evidence_search")
-    return {
-        "query": query,
-        "text": wrap_untrusted("evidence", ""),
-        "matches": [],
-        "notice": "nothing above threshold",
-    }
+    return query
