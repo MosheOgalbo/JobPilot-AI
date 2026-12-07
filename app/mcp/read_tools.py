@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from app.guardrails.untrusted import wrap_untrusted
-from app.mcp.server import mcp
+from app.mcp.instance import mcp
 from app.nlp.hebrew_nlp import analyze
 from app.settings import get_settings
 from app.tools.evidence import evidence_search as search_evidence
@@ -78,13 +78,15 @@ def validate_links(
 @mcp.tool
 def tracker_list() -> dict[str, object]:
     """READ: list tracked applications."""
+    from sqlalchemy.exc import SQLAlchemyError
+
     from app.db.session import connection
     from app.db.tracker import list_applications
 
-    # הקריאה לא משנה שורות. שגיאת מסד חוזרת כבקשה לנסות שוב, בלי פירוט פנימי.
+    # שגיאת מסד לא מוחזרת כמו שהיא: היא עלולה להכיל את כתובת החיבור
     try:
         with connection() as conn:
             rows = list_applications(conn)
-    except Exception as exc:
-        raise TimeoutError("tracker_list did not answer") from exc
+    except (SQLAlchemyError, OSError):
+        raise TimeoutError("tracker_list did not answer") from None
     return {"applications": rows}

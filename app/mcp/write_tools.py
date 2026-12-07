@@ -13,15 +13,13 @@ from app.mcp.approval_token import (
     audit_write,
     verify_and_consume_approval,
 )
-from app.mcp.server import mcp
+from app.mcp.instance import mcp
 from app.schemas.outreach_draft import OutreachDraft
 from app.settings import get_settings
 from app.tools.faults import next_fault
 from app.tools.gmail_drafts import save_gmail_draft, save_outreach_draft, write_key
 
-_STATUSES = frozenset(
-    {"shortlisted", "draft_created", "applied_manually", "interview", "rejected", "offer"}
-)
+_STATUSES = frozenset({"shortlisted", "draft_created", "applied_manually", "interview", "rejected", "offer"})
 
 
 def _finish(

@@ -4,12 +4,9 @@ from __future__ import annotations
 
 import asyncio
 
-from fastmcp import FastMCP
-
 from app.errors import UnknownToolError
+from app.mcp.instance import mcp
 from app.mcp.registry import tool_class
-
-mcp = FastMCP("JobPilot-MCP")
 
 
 def register() -> None:

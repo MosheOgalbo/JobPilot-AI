@@ -5,17 +5,18 @@ from __future__ import annotations
 import asyncio
 import shlex
 import sys
-from collections.abc import Awaitable, Callable
+import warnings
 from dataclasses import dataclass
 from typing import Any
 
-from langchain.mcp import MCPAdapter
 from langchain_core.tools import BaseTool, StructuredTool
 
 from app.mcp.registry import tool_class
 from app.settings import Settings
 
-ToolRunner = Callable[..., Awaitable[Any]]
+# האזהרה היא על הסטטוס של החבילה, לא על תקלה בקריאה
+warnings.filterwarnings("ignore", message=".*langchain.mcp.*beta.*")
+from langchain.mcp import MCPAdapter  # noqa: E402
 
 
 @dataclass
@@ -57,29 +58,35 @@ def _with_read_policy(tool: BaseTool, settings: Settings) -> BaseTool:
         last = "TimeoutError"
         for attempt in range(attempts):
             try:
-                return await asyncio.wait_for(tool.ainvoke(kwargs), timeout=settings.tool_timeout_seconds)
+                result = await asyncio.wait_for(tool.ainvoke(kwargs), timeout=settings.tool_timeout_seconds)
             except TimeoutError:
                 last = "TimeoutError"
                 if attempt + 1 == attempts:
                     break
+                continue
             except Exception as exc:
                 return _failure(tool.name, type(exc).__name__)
+            # כלי MCP מחזיר לפעמים (תוכן, artifact). המודל צריך את התוכן.
+            if isinstance(result, tuple) and len(result) == 2:
+                return result[0]
+            return result
         return _failure(tool.name, last)
 
+    schema = tool.args_schema if tool.args_schema is not None else {"type": "object", "properties": {}}
     wrapped = StructuredTool(
         name=tool.name,
         description=tool.description,
-        args_schema=tool.args_schema,
+        args_schema=schema,
         coroutine=_run,
-        response_format=getattr(tool, "response_format", "content"),
+        response_format="content",
         metadata={**(tool.metadata or {}), "jobpilot_class": "read", "jobpilot_retry": True},
     )
     return wrapped
 
 
-def _failure(name: str, error_name: str) -> tuple[str, None]:
+def _failure(name: str, error_name: str) -> str:
     """The text a model is allowed to see. No exception body and no secrets."""
-    return (f"{name} unavailable ({error_name}); do not guess.", None)
+    return f"{name} unavailable ({error_name}); do not guess."
 
 
 def describe(loaded: LoadedTools) -> list[tuple[str, str]]:
@@ -87,7 +94,3 @@ def describe(loaded: LoadedTools) -> list[tuple[str, str]]:
     rows = [(tool.name, "read") for tool in loaded.read]
     rows.extend((tool.name, "write") for tool in loaded.write)
     return sorted(rows)
-
-
-# שומר את החתימה גלויה לבדיקות שמוודאות שכלי כתיבה לא עטופים
-RetryWrapper = ToolRunner

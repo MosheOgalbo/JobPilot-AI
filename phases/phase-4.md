@@ -72,9 +72,9 @@ Pure functions — no MCP, no LangGraph imports: `greenhouse.py`, `job_parser.py
 The graph-level `approved_write_call` (interrupt → issue token → `ainvoke`) is Phase 6. Ship `issue_approval()` here so that layer can call it.
 
 ## Checklist
-- [ ] Pure `tools/*` + fixture jobs.
-- [ ] `registry.py`, `read_tools.py`, `write_tools.py`, `approval_token.py`, `server.py`, `client.py`.
-- [ ] Tests: registry (every tool classified, none named `send`); approval token (valid, expired, reused, wrong args, forged).
+- [x] Pure `tools/*` + fixture jobs.
+- [x] `registry.py`, `read_tools.py`, `write_tools.py`, `approval_token.py`, `server.py`, `client.py`.
+- [x] Tests: registry (every tool classified, none named `send`); approval token (valid, expired, reused, wrong args, forged).
 
 ## Acceptance
 Integration test over **real stdio MCP**: a READ tool returns data; a WRITE tool without `approval_id` is **refused** and logged in `audit_log`; with a valid id it executes once and a second identical call is a no-op.

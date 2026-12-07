@@ -1,1 +1,1 @@
-"""Package placeholder for a later phase."""
+"""MCP server, client, and the READ/WRITE registry."""

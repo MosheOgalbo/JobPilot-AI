@@ -42,7 +42,7 @@ def insert_application(conn: Connection, row: Application) -> bool:
     return result.rowcount == 1
 
 
-def list_applications(conn: Connection) -> list[dict[str, str | None]]:
+def list_applications(conn: Connection) -> list[dict[str, object]]:
     """Return tracker rows in insert order. The text is already free of secrets."""
     rows = (
         conn.execute(

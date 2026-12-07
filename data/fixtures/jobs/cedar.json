@@ -1,0 +1,13 @@
+{
+  "board_token": "cedar",
+  "company": "Cedar Analytics",
+  "jobs": [
+    {
+      "id": 2002,
+      "title": "מהנדסת נתונים",
+      "location": {"name": "חיפה"},
+      "absolute_url": "https://example.invalid/cedar/2002",
+      "content": "<p>משרה בדיונית. נדרש ידע ב-SQL. אין כאן מעסיק אמיתי.</p>"
+    }
+  ]
+}
