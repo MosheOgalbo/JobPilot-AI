@@ -1,0 +1,2 @@
+{"inputs": {"text": "מפתח Python בתל אביב"}, "outputs": {"lemmas": ["תל אביב", "מפתח", "Python"]}}
+{"inputs": {"text": "senior backend"}, "outputs": {"lemmas": ["senior", "backend"]}}

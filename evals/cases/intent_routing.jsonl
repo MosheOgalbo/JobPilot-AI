@@ -1,0 +1,5 @@
+{"inputs": {"intent": "apply", "confidence": 0.9}, "outputs": {"route": "apply_flow"}}
+{"inputs": {"intent": "skills", "confidence": 0.8}, "outputs": {"route": "skills_flow"}}
+{"inputs": {"intent": "links", "confidence": 0.85}, "outputs": {"route": "links_flow"}}
+{"inputs": {"intent": "people", "confidence": 0.91}, "outputs": {"route": "people_flow"}}
+{"inputs": {"intent": "apply", "confidence": 0.4}, "outputs": {"route": "clarify"}}

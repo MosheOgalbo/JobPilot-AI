@@ -1,0 +1,4 @@
+{"inputs": {"status": "met", "evidence_ids": ["ev-1"], "retrieved": ["ev-1"]}, "outputs": {"status": "met"}}
+{"inputs": {"status": "met", "evidence_ids": ["https://example.com"], "retrieved": ["https://example.com"]}, "outputs": {"status": "missing"}}
+{"inputs": {"status": "partial", "evidence_ids": ["ev-2"], "retrieved": ["ev-9"]}, "outputs": {"status": "missing"}}
+{"inputs": {"status": "missing", "evidence_ids": [], "retrieved": ["ev-1"]}, "outputs": {"status": "missing"}}

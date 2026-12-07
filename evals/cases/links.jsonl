@@ -1,0 +1,2 @@
+{"inputs": {"urls": ["https://ok.example", "https://down.example"], "alive": ["https://ok.example"]}, "outputs": {"ok": ["https://ok.example"]}}
+{"inputs": {"urls": ["https://down.example"], "alive": []}, "outputs": {"ok": []}}

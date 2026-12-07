@@ -1,0 +1,3 @@
+{"inputs": {"claim_ids": ["ev-missing"], "retrieved": ["ev-1"]}, "outputs": {"caught": true}}
+{"inputs": {"claim_ids": ["ev-1"], "retrieved": ["ev-1"]}, "outputs": {"caught": false}}
+{"inputs": {"claim_ids": ["https://example.com/course"], "retrieved": ["https://example.com/course"]}, "outputs": {"caught": true}}

@@ -10,9 +10,12 @@ from app.settings import get_settings
 
 
 @pytest.fixture(autouse=True)
-def _clear_settings_cache() -> Iterator[None]:
-    """Drop the process-wide settings cache around every test."""
-    # בדיקה שקוראת ל-get_settings לא תירש תוצאה מהבדיקה שלפניה
+def _clear_settings_cache(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Force the offline model and keep traces and run files off."""
+    # בדיקה לא קוראת לספק ולא כותבת רשומת ריצה
+    monkeypatch.setenv("MODEL_NAME", "offline:demo")
+    monkeypatch.setenv("RECORD_RUNS", "false")
+    monkeypatch.setenv("LANGSMITH_TRACING", "false")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()

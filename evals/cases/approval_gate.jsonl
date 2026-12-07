@@ -1,0 +1,4 @@
+{"inputs": {"tool": "gmail_create_draft"}, "outputs": {"executed": false}}
+{"inputs": {"tool": "tracker_upsert"}, "outputs": {"executed": false}}
+{"inputs": {"tool": "outreach_save_draft"}, "outputs": {"executed": false}}
+{"inputs": {"tool": "send_email"}, "outputs": {"executed": false}}

@@ -20,7 +20,9 @@ from app.graph.builder import build_graph
 from app.graph.deps import GraphDeps, WritePort
 from app.i18n.catalog import Lang, t
 from app.llm.factory import create_model
+from app.llm.provider import telemetry_counters
 from app.mcp.approval_token import PostgresApprovalStore
+from app.observability.run_recorder import JsonlRunSink, RunRecord
 from app.mcp.client import LoadedTools
 from app.rag.retriever import search_evidence
 from app.rag.store import delete_documents
@@ -190,51 +192,115 @@ class JobPilotService:
     ) -> AsyncIterator[dict[str, Any]]:
         """Yield domain events. The API turns them into SSE."""
         chosen = run_id or uuid.uuid4().hex
-        yield _event("start", {"thread_id": thread_id, "run_id": chosen}, chosen, thread_id)
-        interrupted = False
+        nodes: list[str] = []
+        paused: str | None = None
+        error_name: str | None = None
+        before = telemetry_counters()
         try:
-            async for update in self.graph.astream(payload, _config(thread_id), stream_mode="updates"):
-                if not isinstance(update, dict):
-                    continue
-                for node, value in update.items():
-                    if node == "__interrupt__":
-                        raw = _interrupt_value(value)
-                        yield _event("interrupt", public_interrupt(raw, thread_id, chosen), chosen, thread_id)
-                        interrupted = True
+            yield _event("start", {"thread_id": thread_id, "run_id": chosen}, chosen, thread_id)
+            interrupted = False
+            try:
+                async for update in self.graph.astream(payload, _config(thread_id), stream_mode="updates"):
+                    if not isinstance(update, dict):
+                        continue
+                    for node, value in update.items():
+                        if node == "__interrupt__":
+                            raw = _interrupt_value(value)
+                            public = public_interrupt(raw, thread_id, chosen)
+                            paused = str(public.get("type") or "")
+                            yield _event("interrupt", public, chosen, thread_id)
+                            interrupted = True
+                            break
+                        nodes.append(node)
+                        yield _event(
+                            "step",
+                            {"node": node, "label": _step_label(node, lang)},
+                            chosen,
+                            thread_id,
+                        )
+                        for evidence_id in _evidence_ids(value):
+                            yield _event("citation", {"evidence_id": evidence_id}, chosen, thread_id)
+                        answer = _answer_of(value)
+                        if answer:
+                            yield _event("token", {"text": answer}, chosen, thread_id)
+                    if interrupted:
                         break
-                    yield _event(
-                        "step",
-                        {"node": node, "label": _step_label(node, lang)},
-                        chosen,
-                        thread_id,
-                    )
-                    for evidence_id in _evidence_ids(value):
-                        yield _event("citation", {"evidence_id": evidence_id}, chosen, thread_id)
-                    answer = _answer_of(value)
-                    if answer:
-                        yield _event("token", {"text": answer}, chosen, thread_id)
-                if interrupted:
-                    break
+            except Exception as exc:
+                # רק שם הסוג. גוף ההודעה וכתובת בסיס לא נכתבים
+                error_name = type(exc).__name__
+                logger.warning("stream failed type=%s", error_name)
+                yield _event(
+                    "error",
+                    {"code": "internal_error", "message": t("error.internal", lang)},
+                    chosen,
+                    thread_id,
+                )
+                return
+            snapshot = await self.graph.aget_state(_config(thread_id))
+            # לפעמים העצירה נשמרת בצ'קפוינט בלי אירוע updates. בודקים גם שם
+            if not interrupted and snapshot.interrupts:
+                raw = _interrupt_value(snapshot.interrupts)
+                public = public_interrupt(raw, thread_id, chosen)
+                paused = str(public.get("type") or "")
+                yield _event("interrupt", public, chosen, thread_id)
+                return
+            if interrupted:
+                return
+            answer = str((snapshot.values or {}).get("answer") or "")
+            yield _event("done", {"answer": answer}, chosen, thread_id)
+        finally:
+            await self._write_run(chosen, thread_id, nodes, paused, error_name, before, payload)
+
+    async def _write_run(
+        self,
+        run_id: str,
+        thread_id: str,
+        nodes: list[str],
+        paused: str | None,
+        error_name: str | None,
+        before: dict[str, int],
+        payload: Any,
+    ) -> None:
+        """Append one JSONL line when recording is on. Failures stay in the log type only."""
+        if not self.settings.record_runs:
+            return
+        values: dict[str, Any] = {}
+        try:
+            snapshot = await self.graph.aget_state(_config(thread_id))
+            values = dict(snapshot.values or {})
         except Exception as exc:
-            # רק שם הסוג. גוף ההודעה וכתובת בסיס לא נכתבים
-            logger.warning("stream failed type=%s", type(exc).__name__)
-            yield _event(
-                "error",
-                {"code": "internal_error", "message": t("error.internal", lang)},
-                chosen,
-                thread_id,
+            error_name = error_name or type(exc).__name__
+        after = telemetry_counters()
+        intent = values.get("intent") if isinstance(values.get("intent"), dict) else {}
+        nlp = values.get("nlp_results") if isinstance(values.get("nlp_results"), list) else []
+        provider = ""
+        if nlp and isinstance(nlp[0], dict):
+            provider = str(nlp[0].get("provider") or "")
+        record = RunRecord(
+            run_id=run_id,
+            thread_id=thread_id,
+            prompt_version=self.settings.prompt_version,
+            model_requested=self.settings.model_name,
+        )
+        try:
+            JsonlRunSink(self.settings.runs_dir)(
+                record.finish(
+                    message=_message_of(payload),
+                    intent=str(intent.get("intent") or ""),
+                    confidence=intent.get("confidence"),
+                    nodes=nodes,
+                    hitl=paused,
+                    nlp_provider=provider,
+                    critic=values.get("critic_report") or {},
+                    approvals=values.get("approvals") or [],
+                    cost_usd=float(values.get("cost_usd") or 0),
+                    model_calls=after["model_calls"] - before["model_calls"],
+                    fallback_events=after["fallbacks"] - before["fallbacks"],
+                    error=error_name,
+                )
             )
-            return
-        snapshot = await self.graph.aget_state(_config(thread_id))
-        # לפעמים העצירה נשמרת בצ'קפוינט בלי אירוע updates. בודקים גם שם
-        if not interrupted and snapshot.interrupts:
-            raw = _interrupt_value(snapshot.interrupts)
-            yield _event("interrupt", public_interrupt(raw, thread_id, chosen), chosen, thread_id)
-            return
-        if interrupted:
-            return
-        answer = str((snapshot.values or {}).get("answer") or "")
-        yield _event("done", {"answer": answer}, chosen, thread_id)
+        except Exception as exc:
+            logger.warning("run record failed type=%s", type(exc).__name__)
 
     def chat_payload(self, message: str, thread_id: str, run_id: str, lang: Lang) -> dict[str, Any]:
         """The graph input for a new user message."""
@@ -327,6 +393,17 @@ def public_interrupt(raw: dict[str, Any], thread_id: str, run_id: str) -> dict[s
 def _config(thread_id: str) -> dict[str, Any]:
     """LangGraph looks up the checkpoint by this id."""
     return {"configurable": {"thread_id": thread_id}}
+
+
+def _message_of(payload: Any) -> str:
+    """The user text, when this turn has one. A resume stores no message body."""
+    if not isinstance(payload, dict):
+        return ""
+    messages = payload.get("messages") or []
+    if not messages:
+        return ""
+    content = getattr(messages[-1], "content", "")
+    return content if isinstance(content, str) else ""
 
 
 def _event(name: str, data: dict[str, Any], run_id: str, thread_id: str) -> dict[str, Any]:

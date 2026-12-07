@@ -4,6 +4,7 @@ JobPilot is a multi-agent job-search assistant (Naya College final project).
 Stack: Python 3.11+, LangChain/LangGraph, MCP (`fastmcp` + `langchain.mcp.MCPAdapter`), ChromaDB, FastAPI native SSE, Docker Postgres (app data), SQLite checkpoints, LangSmith, pytest. UI: Hebrew + English.
 
 **Always-on contract:** `.cursor/rules/00-jobpilot-core.mdc` (golden rules, layering, READ/WRITE, tree, current APIs).
+**Packages:** `api`, `db`, `graph`, `guardrails`, `i18n`, `llm`, `mcp`, `nlp`, `observability`, `prompts`, `rag`, `schemas`, `tools`.
 **Build one phase at a time:** `phases/phase-0.md` … `phase-8.md`. After a phase, stop.
 **Before coding a topic:** read only the explanation that phase names under `course-reference/explanations/`, plus its `examples/exNN`. Course paths resolve under `course-reference/`. When course code disagrees with `docs/VERIFIED-VERSIONS.md` or an example, the example wins.
 

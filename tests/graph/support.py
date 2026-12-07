@@ -36,6 +36,7 @@ def settings(**overrides: Any) -> Settings:
         "intent_confidence_threshold": 0.7,
         "max_rewrites": 2,
         "jobs_source": "fixtures",
+        "record_runs": False,
     }
     values.update(overrides)
     return Settings(**values)

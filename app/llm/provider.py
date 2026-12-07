@@ -546,30 +546,10 @@ def _as_text(result: Any) -> str:
 
 def _annotate_langsmith(settings: Settings, event: dict[str, Any]) -> None:
     """Add the event to the current run when tracing is on. Never raises."""
-    if not settings.langsmith_tracing:
-        return
-    try:
-        from langsmith.run_helpers import get_current_run_tree
+    # היישום יושב במקום אחד, כדי שגרסת הפרומפט תישמר עם שאר המטא-דאטה
+    from app.observability.langsmith import annotate_current_run
 
-        tree = get_current_run_tree()
-        if tree is None:
-            return
-        # add_metadata מעדכן את הריצה הנוכחית בלי להחליף את השדה לקריאה-בלבד
-        tree.add_metadata(
-            {
-                "model_requested": event["model_requested"],
-                "model_used": event["model_used"],
-                "attempts": event["attempts"],
-                "fallback_used": event["fallback_used"],
-                "fallback_reason": event["fallback_reason"],
-                "latency_ms": event["latency_ms"],
-            }
-        )
-        if event["fallback_used"] and "fallback" not in (tree.tags or []):
-            tree.add_tags(["fallback"])
-    except Exception:
-        # מעקב לא מפיל תשובה. לא רושמים את הטקסט של החריגה, הוא עלול להכיל סוד.
-        logger.debug("langsmith metadata was not updated")
+    annotate_current_run(settings, event)
 
 
 def _model_name(model: Any) -> str:
