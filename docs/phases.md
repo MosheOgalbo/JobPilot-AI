@@ -2,6 +2,7 @@
 
 The build is split into `phases/phase-0.md` … `phases/phase-8.md`.
 Do **one** phase per Agent chat: `Do phases/phase-N.md`. Stop after it is green.
+Architecture decisions: `docs/decisions.md`.
 
 | Phase | Builds |
 |---|---|

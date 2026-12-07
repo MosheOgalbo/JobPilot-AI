@@ -1,8 +1,8 @@
 # Verified tool/library pins for the JobPilot kit (checked on PyPI 2026-12-06; see docs/VERIFIED-VERSIONS.md).
 # Cursor: copy these pins into the project's pyproject.toml / constraints.txt and keep them unless a test fails.
 [project]
-name = "jobpilot-kit-examples"
-version = "2.0.0"
+name = "jobpilot"
+version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
   "langchain[mcp]==1.5.2",          # includes langchain.mcp.MCPAdapter (beta) + fastmcp + mcp 2.x
@@ -21,17 +21,24 @@ dependencies = [
   "pydantic-settings==2.16.4",
   "httpx==0.29.0",
   "aiosqlite==0.22.1",
+  "sqlalchemy==2.1.10",
+  "psycopg[binary]==3.3.9",
 ]
 
 [dependency-groups]
-dev = ["pytest==9.2.0", "pytest-asyncio==1.5.0", "ruff==0.17.6", "mypy==2.4.1"]
+dev = ["pytest==9.2.0", "pytest-asyncio==1.5.0", "ruff==0.17.6", "mypy==2.4.1", "pre-commit==4.7.0"]
 # The real project also adds (not needed by the examples): sqlalchemy==2.1.10, psycopg[binary]==3.3.9, pre-commit==4.7.0
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-testpaths = ["examples/tests"]
+testpaths = ["tests", "examples/tests"]
 norecursedirs = ["course-reference", ".venv", "node_modules"]
 filterwarnings = ["ignore::DeprecationWarning", "ignore:.*beta.*"]
+asyncio_mode = "auto"
+markers = [
+  "integration: needs Docker, network, or a real MCP subprocess",
+  "eval: offline evaluation cases",
+]
 
 [tool.ruff]
 line-length = 120

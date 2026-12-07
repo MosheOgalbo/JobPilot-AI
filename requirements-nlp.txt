@@ -1,0 +1,2 @@
+# Optional Hebrew NLP providers (DictaBERT / Stanza). Not installed by `make setup`.
+# Phase 2 wires the provider chain. Do not add langchain-mcp-adapters.

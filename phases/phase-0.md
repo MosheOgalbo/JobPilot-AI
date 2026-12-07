@@ -54,11 +54,11 @@ Start from the kit `pyproject.toml` / `examples/requirements.lock.txt` (table in
 E1 structured logging · E2 secrets hygiene (gitignore already lists `.env` / `secrets/` / `data/runtime/`) · E11 Makefile + pre-commit + CI (already in the kit; extend CI later) · E17 `make check-env` · E18 start `docs/decisions.md` with the five ADRs from the core rule · E20 `.editorconfig` + pinned constraints.
 
 ## Checklist
-- [ ] Create the venv, install `examples/requirements.lock.txt`, run `python -m pytest -q examples/tests` (expect `31 passed`) and `python examples/ex01_model_factory_fallback.py`. Show the output. This proves the toolchain before any app code.
-- [ ] Repo skeleton from the tree above. `requirements*.txt`, `constraints.txt` after a real install.
-- [ ] Keep kit `.env.example` / `.gitignore` / Makefile / pyproject / pre-commit / CI / editorconfig / AGENTS.md / CLAUDE.md / rules / skills.
-- [ ] `Settings` + `config_check` + `scripts/check_env.py` + `errors.py` + `logging_setup.py`.
-- [ ] `docs/decisions.md` (five ADRs) and confirm `docs/phases.md` points at these phase files.
+- [x] Create the venv, install `examples/requirements.lock.txt`, run `python -m pytest -q examples/tests` (expect `31 passed`) and `python examples/ex01_model_factory_fallback.py`. Show the output. This proves the toolchain before any app code.
+- [x] Repo skeleton from the tree above. `requirements*.txt`, `constraints.txt` after a real install.
+- [x] Keep kit `.env.example` / `.gitignore` / Makefile / pyproject / pre-commit / CI / editorconfig / AGENTS.md / CLAUDE.md / rules / skills.
+- [x] `Settings` + `config_check` + `scripts/check_env.py` + `errors.py` + `logging_setup.py`.
+- [x] `docs/decisions.md` (five ADRs) and confirm `docs/phases.md` points at these phase files.
 
 ## Acceptance
 `python -m scripts.check_env` fails clearly on an empty `.env` (show the table) and passes with `MODEL_NAME=offline:demo` + a generated `APPROVAL_SECRET`. `make lint` and `make test` green (settings/config tests). The test "`.env.example` vars == `Settings` fields" passes.
