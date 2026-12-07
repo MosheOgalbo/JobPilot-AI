@@ -83,8 +83,8 @@ Use `FailingChatModel` (see `examples/fakes.py` and course `tests/scripted_model
 Extras that start here: E6 cost table stub · E14 fault hook for models (`app/tools/faults.py` can land in Phase 4/6; a failing fake model is enough now).
 
 ## Checklist
-- [ ] `llm/factory.py`, `provider.py`, `offline_model.py`, `embeddings.py`, `pricing.py`, `tests/scripted_model.py` (+ `FailingChatModel`).
-- [ ] Retry → fallback → error translation → telemetry as specified.
+- [x] `llm/factory.py`, `provider.py`, `offline_model.py`, `embeddings.py`, `pricing.py`, `tests/scripted_model.py` (+ `FailingChatModel`).
+- [x] Retry → fallback → error translation → telemetry as specified.
 
 ## Acceptance
 All seven fallback tests pass; the `grep` for `init_chat_model` / `import openai` outside `app/llm` is empty (show it). `python -m scripts.chat_cli --model offline:demo` answers (a tiny CLI is enough). With a real key, show one real call and one forced-failure fallback — otherwise state "no key, live call not run".

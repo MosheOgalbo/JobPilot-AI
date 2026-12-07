@@ -1,1 +1,1 @@
-"""Package placeholder for a later phase."""
+"""LLM factory, the offline stand-in, and the retry/fallback layer."""
