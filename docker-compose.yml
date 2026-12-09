@@ -38,6 +38,7 @@ services:
     volumes:
       - ./data/runtime:/app/data/runtime
       - ./data/profile:/app/data/profile
+      - ./data/fixtures:/app/data/fixtures:ro
     depends_on:
       db:
         condition: service_healthy

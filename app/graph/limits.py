@@ -4,12 +4,25 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from contextvars import ContextVar, Token
 
 from app.graph.state import JobPilotState
 from app.i18n.catalog import Lang, t
 from app.settings import Settings
 
 Clock = Callable[[], float]
+# שעון הבקשה הנוכחית. resume לא יורש את השעון של ההודעה הקודמת
+_request_started: ContextVar[float | None] = ContextVar("jobpilot_request_started", default=None)
+
+
+def begin_request() -> Token[float | None]:
+    """Start the deadline at this HTTP turn. The checkpoint clock stays for the graph tests."""
+    return _request_started.set(time.monotonic())
+
+
+def end_request(token: Token[float | None]) -> None:
+    """Drop the request clock so the next turn does not reuse it."""
+    _request_started.reset(token)
 
 
 def limit_reason(state: JobPilotState, settings: Settings, clock: Clock = time.monotonic) -> str | None:
@@ -19,9 +32,15 @@ def limit_reason(state: JobPilotState, settings: Settings, clock: Clock = time.m
     # הקריאה הבאה הייתה עוברת את המונה
     if int(state.get("model_calls") or 0) >= settings.max_model_calls:
         return "model_calls"
-    started = state.get("started_at")
-    if isinstance(started, (int, float)) and clock() - float(started) >= settings.request_deadline_seconds:
-        return "deadline"
+    request_started = _request_started.get()
+    if isinstance(request_started, (int, float)):
+        # מדידה מול אותו שעון שנשמר בפתיחת הבקשה, לא מול חותמת ישנה
+        if time.monotonic() - float(request_started) >= settings.request_deadline_seconds:
+            return "deadline"
+    else:
+        started = state.get("started_at")
+        if isinstance(started, (int, float)) and clock() - float(started) >= settings.request_deadline_seconds:
+            return "deadline"
     if float(state.get("cost_usd") or 0) >= settings.max_cost_per_run_usd:
         return "cost"
     return None

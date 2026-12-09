@@ -47,7 +47,9 @@ export function DecisionCard({
 
   return (
     <section className="flex flex-col gap-4 rounded-md bg-white p-4 shadow-sm">
-      <h2 className="text-balance text-lg font-semibold">{pending.question || t("approval.title")}</h2>
+      <h2 className="text-balance text-lg font-semibold">
+        {pending.question || (pending.type === "select_job" ? t("status.pick_job") : t("approval.title"))}
+      </h2>
       {(pending.issues || []).map((issue) => (
         <p key={issue} className="text-pretty text-sm text-muted">
           {issue}

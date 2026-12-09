@@ -9,6 +9,7 @@ links: the user wants a URL or a course.
 people: the user wants a message to a person.
 
 If the request mixes intents, pick the primary one. If you cannot pick one, set confidence below the threshold.
+A greeting or chat that is not a search task is not apply, skills, links, or people. Set confidence below the threshold.
 
 Fill company, role, location, job_id, and skill only when the user actually named them.
 

@@ -180,6 +180,23 @@ def test_model_call_budget_stops_before_a_write() -> None:
     assert ports.light.calls == 1  # type: ignore[attr-defined]
 
 
+def test_a_new_request_does_not_inherit_the_previous_deadline() -> None:
+    """The HTTP clock starts at this turn. An old checkpoint stamp does not stop it."""
+    from app.graph.limits import begin_request, end_request, limit_reason
+    from tests.graph.support import settings
+
+    token = begin_request()
+    try:
+        reason = limit_reason(
+            {"started_at": 0},
+            settings(request_deadline_seconds=120),
+            clock=lambda: 10_000,
+        )
+    finally:
+        end_request(token)
+    assert reason is None
+
+
 def test_deadline_and_cost_stop_with_a_translated_message() -> None:
     """A clock in the past and a tiny budget each end the run."""
     late, _writers = deps_for(intent("apply"), request_deadline_seconds=1, clock=lambda: 10_000)

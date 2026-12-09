@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, cast
 
 from langchain_core.runnables import RunnableConfig
@@ -10,7 +11,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import interrupt
 
 from app.graph.nodes.approval import approved_write_call, build_preview, rejection_answer
-from app.graph.nodes.common import ask, deps, language_of
+from app.graph.nodes.common import ask, deps, language_of, last_user_text
 from app.graph.routing import route_after_critic, route_after_escalate, route_after_select
 from app.graph.state import JobPilotState
 from app.guardrails.evidence_validator import experience_citations
@@ -50,6 +51,30 @@ def build_apply_flow() -> CompiledStateGraph[Any, Any, Any, Any]:
     return graph.compile()
 
 
+_SHORTLIST = 6
+_WORD = re.compile(r"[A-Za-z\u0590-\u05FF0-9]{3,}")
+_STOP = frozenset(
+    {
+        "מצא",
+        "משרה",
+        "משרות",
+        "עבודה",
+        "תיאור",
+        "בבקשה",
+        "אפשר",
+        "שלי",
+        "find",
+        "job",
+        "jobs",
+        "role",
+        "the",
+        "and",
+        "for",
+        "with",
+    }
+)
+
+
 def collect_jobs(state: JobPilotState) -> dict[str, Any]:
     """Load openings and wrap every description. The text cannot trigger a tool."""
     jobs: list[dict[str, Any]] = []
@@ -61,7 +86,8 @@ def collect_jobs(state: JobPilotState) -> dict[str, Any]:
     if not jobs:
         lang = language_of(state)
         return {"jobs": [], "answer": t("status.no_jobs", lang), "completed": ["collect_jobs"]}
-    return {"jobs": jobs, "completed": ["collect_jobs"]}
+    # הרשימה המלאה כוללת מכרזים לא קשורים. משאירים קצרה לפי הבקשה והפרופיל
+    return {"jobs": _shortlist(jobs, last_user_text(state)), "completed": ["collect_jobs"]}
 
 
 def fit_analyst(state: JobPilotState) -> dict[str, Any]:
@@ -254,6 +280,34 @@ def _job_prompt(job: dict[str, Any], extra: str) -> tuple[set[str], str]:
     if extra:
         user = f"{user}\n{extra}"
     return allowed, user
+
+
+def _shortlist(jobs: list[dict[str, Any]], request: str) -> list[dict[str, Any]]:
+    """Keep a handful of openings that share words with the request or the profile."""
+    if len(jobs) <= _SHORTLIST:
+        return jobs
+    # חיפוש ראיות אחד, בלי מודל. כישלון משאיר את הדירוג על מילות הבקשה
+    profile = ""
+    try:
+        hits = deps().search_evidence(request or "skills experience")
+    except Exception:
+        hits = []
+    for hit in hits:
+        profile = f"{profile} {hit.get('text') or ''}"
+    wanted = _tokens(request) | _tokens(profile)
+    ranked: list[tuple[int, int, dict[str, Any]]] = []
+    for index, job in enumerate(jobs):
+        title = _tokens(str(job.get("title") or ""))
+        body = _tokens(str(job.get("description") or ""))
+        score = 3 * len(wanted & title) + len(wanted & body)
+        ranked.append((score, -index, job))
+    ranked.sort(reverse=True)
+    return [job for _score, _index, job in ranked[:_SHORTLIST]]
+
+
+def _tokens(text: str) -> set[str]:
+    """Meaningful words. Short words and search filler are dropped."""
+    return {word.casefold() for word in _WORD.findall(text) if word.casefold() not in _STOP}
 
 
 def _job_query(job: dict[str, Any]) -> str:

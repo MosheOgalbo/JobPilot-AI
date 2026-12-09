@@ -37,6 +37,7 @@ export function ChatApp() {
   const [apiKey, setApiKey] = useState("");
   const [keyRequired, setKeyRequired] = useState(false);
   const [notice, setNotice] = useState("");
+  const [attachment, setAttachment] = useState<File | null>(null);
   const liveAnswer = useRef<number | null>(null);
 
   const t = (key: string) => textOf(catalog, key);
@@ -143,20 +144,39 @@ export function ChatApp() {
     }
   }
 
+  async function messageWithFile(content: string): Promise<string | null> {
+    if (!attachment) return content;
+    const result = await uploadDocument(userId(), apiKey, attachment);
+    if (!result.ok) {
+      setNotice(result.message || t("error.document"));
+      return null;
+    }
+    const name = String(result.filename || attachment.name);
+    setAttachment(null);
+    const note = t("ui.attached").replace("{name}", name);
+    return content ? `${content}\n\n${note}` : note;
+  }
+
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
     const content = draft.trim();
-    if (!content || waiting) return;
+    if ((!content && !attachment) || waiting) return;
+    setWaiting(true);
+    const message = await messageWithFile(content);
+    if (!message) {
+      setWaiting(false);
+      return;
+    }
     setDraft("");
     liveAnswer.current = null;
-    push("user", content);
+    push("user", message);
     if (pending?.type === "clarify") {
       setPending(null);
       if (!threadId) return;
-      await run(() => postResume(threadId, userId(), apiKey, lang, { type: "answer", value: content }, apply));
+      await run(() => postResume(threadId, userId(), apiKey, lang, { type: "answer", value: message }, apply));
       return;
     }
-    await run(() => postChat(userId(), apiKey, lang, threadId ? { message: content, thread_id: threadId } : { message: content }, apply));
+    await run(() => postChat(userId(), apiKey, lang, threadId ? { message, thread_id: threadId } : { message }, apply));
   }
 
   async function decide(decision: Decision) {
@@ -166,7 +186,7 @@ export function ChatApp() {
   }
 
   return (
-    <div className="flex h-dvh flex-col bg-paper text-ink">
+    <div className="flex h-dvh flex-col overflow-hidden bg-paper text-ink">
       <header className="sticky top-0 z-10 flex items-center justify-between gap-4 bg-accent px-4 py-4 text-paper">
         <h1 className="text-balance text-xl font-semibold">{t("ui.title")}</h1>
         <div className="flex flex-wrap items-center justify-end gap-3">
@@ -212,10 +232,15 @@ export function ChatApp() {
           </Button>
         </div>
       </header>
-      <main className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 scroll-pt-20 flex-col gap-6 px-4 py-6">
+      <main className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col px-4">
         <MessageLog entries={entries} empty={t("ui.empty")} />
-        {pending ? <DecisionCard pending={pending} catalog={catalog} busy={waiting} onDecide={(decision) => void decide(decision)} /> : null}
-        <form className="sticky bottom-0 z-10 flex flex-col gap-2 bg-paper pb-[max(0.25rem,env(safe-area-inset-bottom))]" onSubmit={(event) => void sendMessage(event)}>
+        <div className="flex shrink-0 flex-col bg-paper">
+          {pending ? (
+            <div className="max-h-[40vh] overflow-y-auto py-3">
+              <DecisionCard pending={pending} catalog={catalog} busy={waiting} onDecide={(decision) => void decide(decision)} />
+            </div>
+          ) : null}
+          <form className="flex flex-col gap-2 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]" onSubmit={(event) => void sendMessage(event)}>
           {notice ? (
             <p className="text-pretty text-sm text-ink" role="alert">
               {notice}
@@ -226,7 +251,7 @@ export function ChatApp() {
             <textarea
               className="min-h-24 min-w-0 flex-1 rounded-md border border-ink/15 bg-white px-3 py-2"
               rows={3}
-              required
+              required={!attachment}
               maxLength={4000}
               dir="auto"
               value={draft}
@@ -238,25 +263,30 @@ export function ChatApp() {
               {t("ui.send")}
             </Button>
           </div>
-          <label className="inline-flex min-h-11 w-fit cursor-pointer items-center rounded-md border border-ink/15 bg-paper px-4 py-2 text-sm font-semibold">
-            {t("ui.attach")}
-            <input
-              className="sr-only"
-              type="file"
-              accept=".md,.txt,.pdf,text/plain,text/markdown,application/pdf"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (!file) return;
-                void (async () => {
-                  const result = await uploadDocument(userId(), apiKey, file);
-                  setNotice(result.ok ? t("ui.document_saved").replace("{name}", String(result.filename || file.name)) : result.message || t("error.document"));
-                })();
-              }}
-            />
-          </label>
-        </form>
-        <details className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex min-h-11 w-fit cursor-pointer items-center rounded-md border border-ink/15 bg-paper px-4 py-2 text-sm font-semibold">
+              {t("ui.attach")}
+              <input
+                className="sr-only"
+                type="file"
+                accept=".md,.txt,.pdf,text/plain,text/markdown,application/pdf"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (!file) return;
+                  setAttachment(file);
+                  setNotice("");
+                }}
+              />
+            </label>
+            {attachment ? (
+              <span className="min-w-0 truncate text-sm text-muted" dir="auto">
+                {attachment.name}
+              </span>
+            ) : null}
+          </div>
+          </form>
+          <details className="max-h-36 overflow-y-auto">
           <summary className="cursor-pointer font-semibold">{t("ui.details")}</summary>
           <AccountPanel
             catalog={catalog}
@@ -280,7 +310,8 @@ export function ChatApp() {
               })();
             }}
           />
-        </details>
+          </details>
+        </div>
       </main>
     </div>
   );

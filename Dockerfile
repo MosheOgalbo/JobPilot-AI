@@ -14,6 +14,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 COPY db ./db
 COPY scripts ./scripts
+COPY data/fixtures ./data/fixtures
 
 RUN mkdir -p data/runtime && chown -R jobpilot:jobpilot /app
 USER jobpilot

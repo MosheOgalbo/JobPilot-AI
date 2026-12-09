@@ -148,6 +148,30 @@ def test_every_opening_is_scored_and_the_model_sees_evidence_text() -> None:
     assert [item["job_id"] for item in _card(paused)["jobs"]] == ["high", "low"]
 
 
+def test_a_long_board_is_cut_to_jobs_that_match_the_profile() -> None:
+    """Unrelated tenders stay out of the model. The profile match stays first."""
+    from langchain_core.messages import HumanMessage
+
+    from app.graph.nodes.common import bind_deps
+    from app.graph.subgraphs.apply_flow import collect_jobs
+
+    openings = [
+        {"job_id": f"n{index}", "title": f"רופא {index}", "description": "פסיכיאטריה ומחלקה"}
+        for index in range(8)
+    ]
+    openings.append({"job_id": "be", "title": "Backend engineer", "description": "Python and FastAPI"})
+    ports, _writers = deps_for(
+        intent("apply"),
+        list_jobs=lambda: openings,
+        search_evidence=lambda _query: [{"evidence_id": "ev-1", "text": "Built FastAPI services.", "score": 0.9}],
+    )
+    bind_deps(ports)
+    result = collect_jobs({"messages": [HumanMessage(content="מצא משרת backend")]})
+    ids = [item["job_id"] for item in result["jobs"]]
+    assert ids[0] == "be"
+    assert len(ids) <= 6
+
+
 def test_flat_edit_updates_the_draft_only() -> None:
     """A subject edit must not be sent to the tracker as if it were tracker fields."""
     ports, writers = deps_for(intent("apply"), fit(), draft(), critic(True))

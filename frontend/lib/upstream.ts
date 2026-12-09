@@ -17,6 +17,7 @@ export async function proxyTo(request: NextRequest, pathname: string): Promise<R
   const type = upstream.headers.get("content-type");
   if (type) responseHeaders.set("content-type", type);
   responseHeaders.set("cache-control", "no-cache, no-transform");
+  responseHeaders.set("x-accel-buffering", "no");
   const source = upstream.body;
   if (!source) return new Response(null, { status: upstream.status, headers: responseHeaders });
   const stream = new ReadableStream<Uint8Array>({

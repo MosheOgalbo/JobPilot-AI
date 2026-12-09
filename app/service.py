@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.types import Command
 from sqlalchemy import text
 
@@ -22,6 +22,8 @@ from app.db.usage import UsagePort, delete_usage, resolve_profile_id
 from app.errors import ApprovalPendingError, InvalidDecisionsError, NoPendingApprovalError, ThreadNotFoundError
 from app.graph.builder import build_graph
 from app.graph.deps import GraphDeps, WritePort
+from app.graph.limits import begin_request, end_request
+from app.graph.smalltalk import is_attachment_only, is_smalltalk
 from app.i18n.catalog import Lang, t
 from app.llm.factory import create_model
 from app.llm.provider import telemetry_counters
@@ -208,8 +210,15 @@ class JobPilotService:
         paused: str | None = None
         error_name: str | None = None
         before = telemetry_counters()
+        request_clock = begin_request()
         try:
             yield _event("start", {"thread_id": thread_id, "run_id": chosen}, chosen, thread_id)
+            # ברכה לא מפעילה מודל ולא כלי. שומרים את התשובה כדי שהשיחה תמשיך
+            local = _local_reply(_message_of(payload), lang)
+            if isinstance(payload, dict) and local:
+                await _store_reply(self.graph, thread_id, payload, local)
+                yield _event("done", {"answer": local}, chosen, thread_id)
+                return
             interrupted = False
             try:
                 async for update in self.graph.astream(payload, _config(thread_id), stream_mode="updates"):
@@ -261,6 +270,7 @@ class JobPilotService:
             answer = str((snapshot.values or {}).get("answer") or "")
             yield _event("done", {"answer": answer}, chosen, thread_id)
         finally:
+            end_request(request_clock)
             await self._write_run(chosen, thread_id, nodes, paused, error_name, before, payload)
             await self._remember(thread_id, payload)
             await self._account(thread_id)
@@ -509,6 +519,23 @@ def public_interrupt(raw: dict[str, Any], thread_id: str, run_id: str) -> dict[s
 def _config(thread_id: str) -> dict[str, Any]:
     """LangGraph looks up the checkpoint by this id."""
     return {"configurable": {"thread_id": thread_id}}
+
+
+def _local_reply(text: str, lang: Lang) -> str:
+    """A ready answer for a greeting or a file note. An empty string means the graph should run."""
+    if is_smalltalk(text):
+        return t("chat.greeting", lang)
+    # קובץ בלי בקשה לא מסווג ולא פותח חיפוש
+    if is_attachment_only(text):
+        return t("chat.attached", lang)
+    return ""
+
+
+async def _store_reply(graph: Any, thread_id: str, payload: dict[str, Any], answer: str) -> None:
+    """Keep the local answer on the thread so the next message can continue."""
+    saved = list(payload.get("messages") or [])
+    saved.append(AIMessage(content=answer))
+    await graph.aupdate_state(_config(thread_id), {"messages": saved, "answer": answer}, as_node="respond")
 
 
 def _message_of(payload: Any) -> str:

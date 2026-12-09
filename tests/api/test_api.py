@@ -224,6 +224,46 @@ def test_rate_limit_uses_the_bucket() -> None:
     assert third.json()["code"] == "rate_limited"
 
 
+def test_a_greeting_answers_without_starting_a_flow() -> None:
+    """Hi is answered from the catalog. No supervisor step and no tool run."""
+    client, writers, _wiped = _client()
+    with client:
+        response = client.post("/api/chat", json={"message": "היי", "lang": "he"})
+    events = parse_sse(response.text)
+    names = [name for name, _data in events]
+    assert "step" not in names
+    assert "interrupt" not in names
+    assert events[-1][0] == "done"
+    assert "שלום" in events[-1][1]["answer"]
+    assert writers["gmail_create_draft"].calls == []
+    with client:
+        follow = client.post(
+            "/api/chat",
+            json={"message": "מצא משרה", "lang": "he", "thread_id": events[0][1]["thread_id"]},
+        )
+    assert follow.status_code == 200
+    assert "step" in [name for name, _data in parse_sse(follow.text)]
+
+
+def test_a_document_may_exceed_the_chat_body_cap() -> None:
+    """Chat stays small. A PDF upload is allowed past that cap and reaches the store."""
+    seen: dict[str, int] = {}
+
+    def store(name: str, raw: bytes) -> dict[str, object]:
+        seen["size"] = len(raw)
+        return {"filename": name, "changed": 1}
+
+    client, _writers, _wiped = _client(store_document=store)
+    payload = b"%PDF-1.4\n" + (b"x" * (70 * 1024))
+    with client:
+        response = client.post(
+            "/api/profile/documents",
+            files={"file": ("role.pdf", payload, "application/pdf")},
+        )
+    assert response.status_code == 200
+    assert seen["size"] > 64 * 1024
+
+
 def test_oversized_body_is_rejected() -> None:
     """The size check happens before the route, in English when asked."""
     client, _writers, _wiped = _client()

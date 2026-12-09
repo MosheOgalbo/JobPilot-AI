@@ -25,8 +25,10 @@ from app.mcp.client import open_mcp
 from app.service import JobPilotService, build_runtime_graph, database_reachable, probe_ready
 from app.settings import Settings, get_settings
 
-# 64KiB מכסה הודעת צ'אט. מעבר לזה נעצרים לפני שהגוף נקרא
+# 64KiB מכסה הודעת צ'אט. מסמך מצורף מקבל תקרה נפרדת
 _MAX_BODY = 64 * 1024
+_MAX_DOCUMENT = 8 * 1024 * 1024
+_DOCUMENT_PATH = "/api/profile/documents"
 _CSP = (
     "default-src 'self'; "
     "style-src 'self' https://fonts.googleapis.com; "
@@ -108,7 +110,7 @@ class _Guard:
         if scope["type"] == "http":
             headers = {name.lower(): value for name, value in scope.get("headers") or []}
             raw_length = headers.get(b"content-length")
-            if raw_length and _too_large(raw_length):
+            if raw_length and _too_large(raw_length, str(scope.get("path") or "")):
                 await _reject_large(scope, send)
                 return
 
@@ -122,10 +124,11 @@ class _Guard:
         await self.app(scope, receive, send_with)
 
 
-def _too_large(raw_length: bytes) -> bool:
-    """True when Content-Length is over the cap. A bad number is not oversized."""
+def _too_large(raw_length: bytes, path: str) -> bool:
+    """True when Content-Length is over the cap for this path. A bad number is not oversized."""
+    cap = _MAX_DOCUMENT if path == _DOCUMENT_PATH else _MAX_BODY
     try:
-        return int(raw_length) > _MAX_BODY
+        return int(raw_length) > cap
     except ValueError:
         return False
 
