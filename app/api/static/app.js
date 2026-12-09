@@ -5,6 +5,7 @@ const form = document.querySelector("#composer");
 const message = document.querySelector("#message");
 const send = document.querySelector("#send");
 const languageButton = document.querySelector("#language");
+const apiKeyInput = document.querySelector("#api-key");
 const freshButton = document.querySelector("#fresh");
 const memoryNote = document.querySelector("#memory");
 const usageNote = document.querySelector("#usage");
@@ -17,6 +18,7 @@ if (!userId) {
   localStorage.setItem("jobpilot-user", userId);
 }
 let catalog = {};
+let apiKey = sessionStorage.getItem("jobpilot-api-key") || "";
 let threadId = localStorage.getItem("jobpilot-thread");
 let waiting = false;
 let pending = null;
@@ -29,6 +31,8 @@ function applyLanguage() {
   send.textContent = text("ui.send");
   languageButton.textContent = text("ui.language");
   freshButton.textContent = text("ui.new_chat");
+  apiKeyInput.placeholder = text("ui.api_key");
+  document.querySelector("#api-key-label").textContent = text("ui.api_key");
   document.querySelector("#prompt-label").textContent = text("ui.placeholder");
 }
 
@@ -69,7 +73,9 @@ function showMemory(items) {
 }
 
 function userHeaders(extra) {
-  return Object.assign({ "x-jobpilot-user": userId }, extra || {});
+  const headers = Object.assign({ "x-jobpilot-user": userId }, extra || {});
+  if (apiKey) headers["x-jobpilot-key"] = apiKey;
+  return headers;
 }
 
 function showUsage(data) {
@@ -155,13 +161,15 @@ function showCard(data) {
   });
   (data.jobs || []).forEach((job) => {
     const row = document.createElement("p");
-    row.textContent = `${job.title || ""} — ${job.company || ""}`;
+    const score = Number.isFinite(job.score) ? ` (${job.score})` : "";
+    row.textContent = `${job.title || ""} — ${job.company || ""}${score}`;
     const id = document.createElement("code");
     id.className = "ltr";
     id.dir = "ltr";
     id.textContent = job.job_id || "";
     row.append(" ");
     row.append(id);
+    row.addEventListener("click", () => choose("select", { job }));
     card.append(row);
   });
   const actions = document.createElement("div");
@@ -214,7 +222,10 @@ async function choose(kind, data) {
     return;
   }
   const decision = { type: kind };
-  if (kind === "select" && data.jobs && data.jobs[0]) decision.job_id = data.jobs[0].job_id;
+  if (kind === "select") {
+    const picked = (data.job && data.job.job_id) || (data.jobs && data.jobs[0] && data.jobs[0].job_id);
+    if (picked) decision.job_id = picked;
+  }
   if (kind === "edit") {
     const subject = window.prompt(text("ui.edit"), "");
     if (!subject) return;
@@ -250,6 +261,7 @@ async function post(url, body) {
         accept: "text/event-stream",
         "accept-language": lang,
         "x-jobpilot-user": userId,
+        ...(apiKey ? { "x-jobpilot-key": apiKey } : {}),
       },
       body: JSON.stringify(body),
     });
@@ -309,4 +321,18 @@ function parseEvent(block) {
   return { event: fields.event || "message", data: JSON.parse(fields.data) };
 }
 
-loadCatalog().then(restoreThread).then(loadMemory);
+apiKeyInput.value = apiKey;
+apiKeyInput.addEventListener("change", async () => {
+  apiKey = apiKeyInput.value.trim();
+  sessionStorage.setItem("jobpilot-api-key", apiKey);
+  await loadMemory();
+});
+
+async function loadAccess() {
+  const response = await fetch("/api/access");
+  if (!response.ok) return;
+  const data = await response.json();
+  apiKeyInput.hidden = !data.required;
+}
+
+loadAccess().then(loadCatalog).then(restoreThread).then(loadMemory);

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import uuid
 from dataclasses import dataclass
 from typing import Annotated, Any
@@ -9,7 +10,7 @@ from typing import Annotated, Any
 from fastapi import Depends, Request
 
 from app.api.rate_limit import TokenBucketLimiter
-from app.errors import RateLimitError
+from app.errors import RateLimitError, UnauthorizedError
 from app.i18n.catalog import Lang
 from app.i18n.language import resolve_language
 from app.schemas.api import ChatRequest, ResumeRequest
@@ -67,8 +68,22 @@ def bucket_key(request: Request, profile_id: str | None) -> str:
     return client_key(request)
 
 
+def require_api_key(request: Request, settings: Settings) -> None:
+    """When API_KEY is set, every private route must send the same value."""
+    if settings.api_key is None:
+        return
+    expected = settings.api_key.get_secret_value()
+    got = request.headers.get("x-jobpilot-key") or ""
+    # השוואה באורך קבוע. מפתח חסר או שונה נדחה בלי לגלות את הערך
+    if not expected or not hmac.compare_digest(got.encode(), expected.encode()):
+        raise UnauthorizedError()
+
+
 def request_profile(request: Request, settings: Settings, explicit: str | None = None) -> str:
     """Body id, then the header, then the single configured user."""
+    # כשהשרת נעול במפתח יש משתמש אחד. המזהה שהלקוח שולח לא בוחר פרופיל
+    if settings.api_key is not None:
+        return settings.profile_id
     raw = explicit if explicit else request.headers.get("x-jobpilot-user")
     return resolve_profile_id(raw, settings.profile_id)
 
@@ -94,6 +109,7 @@ async def chat_gate(
 ) -> ChatStart:
     """Rate-limit and reject a paused thread before any byte of the stream."""
     # 429 ו-409 חייבים לצאת מכאן. בתוך הזרם כבר אי אפשר לשנות את הסטטוס
+    require_api_key(request, settings)
     profile_id = request_profile(request, settings, body.user_id)
     if not limiter.allow(bucket_key(request, profile_id)):
         raise RateLimitError()
@@ -111,6 +127,7 @@ async def resume_gate(
     limiter: Annotated[TokenBucketLimiter, Depends(get_limiter)],
 ) -> ResumeStart:
     """Rate-limit and check the waiting card before the stream."""
+    require_api_key(request, settings)
     profile_id = request_profile(request, settings, body.user_id)
     if not limiter.allow(bucket_key(request, profile_id)):
         raise RateLimitError()

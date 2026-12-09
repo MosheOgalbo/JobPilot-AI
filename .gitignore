@@ -3,6 +3,7 @@
 secrets/
 # נתוני ריצה מקומיים (DB, Chroma, טיוטות, לוגים)
 data/runtime/
+data/profile/uploads/
 # סביבה וירטואלית וקאש
 .venv/
 __pycache__/
@@ -10,3 +11,5 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .DS_Store
+frontend/node_modules/
+frontend/.next/

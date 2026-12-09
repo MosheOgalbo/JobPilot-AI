@@ -116,6 +116,52 @@ def test_low_confidence_asks_before_a_flow() -> None:
     assert "Search did not return links" in done["answer"]
 
 
+def test_every_opening_is_scored_and_the_model_sees_evidence_text() -> None:
+    """Fit runs per job, and the prompt includes the retrieved sentence."""
+    from tests.graph.support import job as opening
+    from tests.scripted_model import tool_call_message
+
+    missing = tool_call_message(
+        "JobFit",
+        job_id="low",
+        summary="No overlap.",
+        requirements=[{"requirement": "Kubernetes", "status": "missing", "evidence_ids": []}],
+    )
+    openings = [opening("Needs Kubernetes only.", "low"), opening("Backend role with FastAPI.", "high")]
+
+    def search(_query: str) -> list[dict[str, object]]:
+        return [{"evidence_id": "ev-1", "text": "Built a FastAPI service in 2024.", "score": 0.9}]
+
+    ports, _writers = deps_for(
+        intent("apply"),
+        missing,
+        fit(),
+        draft(),
+        critic(True),
+        list_jobs=lambda: openings,
+        search_evidence=search,
+    )
+    paused = run(ports, "Find a backend job")[0]
+    seen = "\n".join(ports.seen)
+    assert "<evidence>" in seen
+    assert "Built a FastAPI service in 2024." in seen
+    assert [item["job_id"] for item in _card(paused)["jobs"]] == ["high", "low"]
+
+
+def test_flat_edit_updates_the_draft_only() -> None:
+    """A subject edit must not be sent to the tracker as if it were tracker fields."""
+    ports, writers = deps_for(intent("apply"), fit(), draft(), critic(True))
+    run(
+        ports,
+        "Find a backend job",
+        {"type": "select", "job_id": "1001"},
+        {"type": "edit", "args": {"subject": "Edited subject", "body": "Edited body text."}},
+    )
+    assert writers["gmail_create_draft"].calls[0]["subject"] == "Edited subject"
+    assert writers["tracker_upsert"].calls[0]["status"] == "draft_created"
+    assert writers["tracker_upsert"].calls[0]["job_id"] == "1001"
+
+
 def test_scripted_apply_transcript(capsys: object) -> None:
     """Print one apply conversation, including both interrupts."""
     ports, _writers = deps_for(intent("apply"), fit(), draft(), critic(True))

@@ -42,6 +42,17 @@ button {
   cursor: pointer;
 }
 
+.key {
+  font: inherit;
+  min-inline-size: 8rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding-block: 0.35rem;
+  padding-inline: 0.8rem;
+  background: transparent;
+  color: inherit;
+}
+
 .lang {
   background: transparent;
   color: inherit;

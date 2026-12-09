@@ -162,9 +162,17 @@ class Settings(BaseSettings):
     hebrew_nlp_timeout_seconds: float = Field(default=8.0, gt=0, allow_inf_nan=False)
     dictabert_model: str = "dicta-il/dictabert-tiny-joint"
 
+    api_key: OptionalSecret = None
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, gt=0, le=65535)
-    cors_origins: CsvList = Field(default_factory=lambda: ["http://127.0.0.1:8000", "http://localhost:8000"])
+    cors_origins: CsvList = Field(
+        default_factory=lambda: [
+            "http://127.0.0.1:8000",
+            "http://localhost:8000",
+            "http://127.0.0.1:3000",
+            "http://localhost:3000",
+        ]
+    )
     rate_limit_per_minute: int = Field(default=20, gt=0)
 
     record_runs: bool = True

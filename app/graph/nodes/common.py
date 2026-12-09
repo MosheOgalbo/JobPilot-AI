@@ -91,8 +91,11 @@ def ask(
     reason = limit_reason(state, settings, deps().clock)
     if reason:
         return None, limit_update(state, reason)
-    # הטקסט נשמר לבדיקת הזרקה. הוא לא נכתב ללוג
-    deps().seen.append(user_text)
+    # הטקסט נשמר לבדיקת הזרקה. הוא לא נכתב ללוג, והרשימה חסומה כדי שלא תצבור PII
+    seen = deps().seen
+    seen.append(user_text)
+    if len(seen) > 32:
+        del seen[:-32]
     lang = language_of(state)
     # הזיכרון נכנס להוראת המערכת. טקסט המשתמש נשאר הבקשה הנוכחית בלבד
     stored = str(state.get("session_summary") or "").strip()
@@ -100,6 +103,9 @@ def ask(
     remembered = state.get("user_memory") or []
     lines = [str(item) for item in remembered] if isinstance(remembered, list) else []
     system = load_prompt(prompt_name, lang)
+    if prompt_name == "supervisor":
+        # הסף מגיע מההגדרות, לא מספר קשיח בתוך קובץ הפרומפט
+        system = f"{system}\nintent_confidence_threshold={settings.intent_confidence_threshold}\n"
     preface = memory_preface(summary, lines)
     if preface:
         system = f"{system}\n\n{preface}"

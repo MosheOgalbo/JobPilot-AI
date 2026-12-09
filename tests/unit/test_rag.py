@@ -6,7 +6,10 @@ from pathlib import Path
 
 import pytest
 
+from app.errors import DocumentRejectedError
 from app.guardrails.evidence_validator import UnknownEvidenceError
+from app.rag.chunking import load_sections
+from app.rag.documents import store_client_document
 from app.rag.ingest import index_jobs, index_profile
 from app.rag.retriever import require_current_evidence, search_evidence, search_jobs
 from app.rag.store import JOBS_COLLECTION, open_store
@@ -65,6 +68,56 @@ def test_retrieval_returns_ids_and_marks_a_weak_requirement_missing(tmp_path: Pa
     require_current_evidence([english.hits[0].evidence_id], english)
     with pytest.raises(UnknownEvidenceError):
         require_current_evidence(["not-retrieved"], english)
+
+
+def _pdf_with_text(text: str) -> bytes:
+    """One-page PDF whose text layer is exactly ``text``. ASCII only."""
+    stream = f"BT /F1 12 Tf 36 100 Td ({text}) Tj ET".encode()
+    objects = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        (
+            b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] "
+            b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n"
+        ),
+        f"4 0 obj\n<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream\nendobj\n",
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    ]
+    header = b"%PDF-1.4\n"
+    cursor = len(header)
+    offsets = []
+    for item in objects:
+        offsets.append(cursor)
+        cursor += len(item)
+    xref = b"xref\n0 6\n0000000000 65535 f \n" + b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
+    trailer = f"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{cursor}\n%%EOF\n".encode()
+    return header + b"".join(objects) + xref + trailer
+
+
+def test_client_document_joins_the_evidence_bank(tmp_path: Path) -> None:
+    """Markdown and a text PDF are indexed. A broken PDF is refused."""
+    chosen = Settings(
+        _env_file=None,
+        embedding_model="offline:demo",
+        chroma_persist_dir=str(tmp_path / "chroma"),
+        chroma_collection="client-doc",
+        profile_dir=str(tmp_path / "profile"),
+        rag_k=4,
+        rag_similarity_threshold=0.35,
+        rag_chunk_tokens=500,
+        rag_chunk_overlap=50,
+        hebrew_nlp_providers=["rules"],
+    )  # type: ignore[arg-type]
+    stored = store_client_document(chosen, "My CV.md", "# ניסיון\n\nבניתי FastAPI.\n".encode())
+    assert stored["filename"] == "My-CV.md"
+    pdf = store_client_document(chosen, "role.pdf", _pdf_with_text("Built FastAPI."))
+    assert pdf["filename"] == "role.pdf.md"
+    sections = load_sections(tmp_path / "profile", chunk_tokens=500, chunk_overlap=50)
+    joined = "\n".join(section.text for section in sections)
+    assert "FastAPI" in joined
+    assert "Built FastAPI." in joined
+    with pytest.raises(DocumentRejectedError):
+        store_client_document(chosen, "scan.pdf", b"%PDF")
 
 
 def test_evidence_tool_splits_text_from_ids(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

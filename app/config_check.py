@@ -46,6 +46,7 @@ def validate_settings_at_startup(settings: Settings) -> list[ConfigProblem]:
     problems.extend(_check_embedding(settings))
     problems.extend(_check_langsmith(settings))
     problems.extend(_check_approval_secret(settings))
+    problems.extend(_check_api_key(settings))
     problems.extend(_check_database(settings))
     problems.extend(_check_gmail(settings))
     problems.extend(_check_hebrew_nlp(settings))
@@ -280,6 +281,22 @@ def _check_approval_secret(settings: Settings) -> list[ConfigProblem]:
             )
         )
     return problems
+
+
+def _check_api_key(settings: Settings) -> list[ConfigProblem]:
+    """Prod refuses to start without a shared API key."""
+    if settings.app_env != "prod":
+        return []
+    if _secret_text(settings.api_key):
+        return []
+    return [
+        _problem(
+            "API_KEY",
+            "error",
+            "empty while APP_ENV=prod",
+            "Set API_KEY and send it as the x-jobpilot-key header.",
+        )
+    ]
 
 
 def _check_database(settings: Settings) -> list[ConfigProblem]:

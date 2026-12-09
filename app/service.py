@@ -28,6 +28,7 @@ from app.llm.provider import telemetry_counters
 from app.mcp.approval_token import PostgresApprovalStore
 from app.mcp.client import LoadedTools
 from app.observability.run_recorder import JsonlRunSink, RunRecord
+from app.rag.documents import store_client_document
 from app.rag.retriever import search_evidence
 from app.rag.store import delete_documents
 from app.settings import Settings
@@ -39,6 +40,7 @@ logger = logging.getLogger("jobpilot.service")
 
 AuditReader = Callable[[], list[dict[str, object]]]
 ProfileWiper = Callable[[], dict[str, int]]
+DocumentStore = Callable[[str, bytes], dict[str, object]]
 
 
 @dataclass(frozen=True)
@@ -153,6 +155,7 @@ class JobPilotService:
         settings: Settings,
         audit_rows: AuditReader | None = None,
         wipe_profile: ProfileWiper | None = None,
+        store_document: DocumentStore | None = None,
         ready: ReadyReport | None = None,
         memory: MemoryPort | None = None,
         usage: UsagePort | None = None,
@@ -170,6 +173,7 @@ class JobPilotService:
         )
         self._audit_rows = audit_rows or (lambda: _read_audit(settings))
         self._wipe_profile = wipe_profile or (lambda: _wipe(settings))
+        self._store_document = store_document or (lambda name, raw: store_client_document(settings, name, raw))
 
     async def prepare_chat(self, thread_id: str | None) -> str:
         """Issue a new thread, or refuse when the existing one is paused."""
@@ -450,6 +454,10 @@ class JobPilotService:
     def wipe(self) -> dict[str, int]:
         """Delete the profile bank and the tracker rows."""
         return self._wipe_profile()
+
+    def store_document(self, filename: str, raw: bytes) -> dict[str, object]:
+        """Save a client document and refresh evidence. The bytes stay data."""
+        return self._store_document(filename, raw)
 
     async def _require(self, thread_id: str) -> Any:
         """The checkpoint, or an error when this id was never used."""

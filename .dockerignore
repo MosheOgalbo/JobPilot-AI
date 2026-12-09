@@ -1,0 +1,12 @@
+.venv
+.git
+.cursor
+.agents
+.env
+secrets
+data/runtime
+**/__pycache__
+.pytest_cache
+course-reference
+examples
+tests

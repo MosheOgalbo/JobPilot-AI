@@ -11,12 +11,14 @@ from app.api.deps import error_lang
 from app.errors import (
     ApprovalPendingError,
     ConfigurationError,
+    DocumentRejectedError,
     InvalidDecisionsError,
     JobPilotError,
     NoPendingApprovalError,
     ProviderUnavailableError,
     RateLimitError,
     ThreadNotFoundError,
+    UnauthorizedError,
 )
 from app.i18n.catalog import error_text
 
@@ -29,6 +31,8 @@ ERROR_STATUS: dict[type[JobPilotError], tuple[int, str]] = {
     ProviderUnavailableError: (503, "provider_unavailable"),
     ConfigurationError: (500, "configuration"),
     RateLimitError: (429, "rate_limited"),
+    UnauthorizedError: (401, "unauthorized"),
+    DocumentRejectedError: (422, "document"),
 }
 
 

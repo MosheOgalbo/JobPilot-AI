@@ -166,6 +166,18 @@ def test_failed_links_are_dropped() -> None:
     assert checked == {"ok": ["https://example.invalid/ok"], "dropped": ["https://example.invalid/missing"]}
 
 
+def test_gmail_api_without_credentials_says_the_file_is_local(tmp_path: Path) -> None:
+    """A missing Gmail setup still stores a file, and the message does not claim Gmail."""
+    settings = _settings(
+        drafts_dir=str(tmp_path),
+        gmail_mode="gmail_api",
+        gmail_credentials_path=str(tmp_path / "missing.json"),
+    )
+    saved = save_gmail_draft(subject="Role", body="Hello there", settings=settings)
+    assert saved.outcome == "executed"
+    assert saved.message == "draft saved locally; Gmail API was not used"
+
+
 def test_draft_write_is_idempotent_and_keeps_a_file_after_a_late_timeout(tmp_path: Path) -> None:
     """The same draft is stored once. A timeout after the write leaves that file in place."""
     settings = _settings(drafts_dir=str(tmp_path), gmail_mode="local_file")
@@ -197,3 +209,15 @@ def test_read_tool_retries_a_timeout_and_a_write_is_not_wrapped() -> None:
     assert calls["n"] == 2
     assert wrapped.metadata is not None
     assert wrapped.metadata["jobpilot_retry"] is True
+
+
+def test_mcp_child_receives_the_approval_secret_and_database_url() -> None:
+    """The stdio child env carries the parent settings, not only a safe PATH."""
+    from app.mcp.client import child_env, server_config
+
+    secret = "unit-test-secret-at-least-32-chars"
+    chosen = _settings(approval_secret=SecretStr(secret), database_url="postgresql+psycopg://jobpilot@db/jobpilot")
+    env = child_env(chosen)
+    assert env["APPROVAL_SECRET"] == secret
+    assert env["DATABASE_URL"] == "postgresql+psycopg://jobpilot@db/jobpilot"
+    assert server_config(chosen)["mcpServers"]["jobpilot"]["env"]["APPROVAL_SECRET"] == secret

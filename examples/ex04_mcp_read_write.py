@@ -16,6 +16,8 @@ Sources (adapted, not copied):
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
 import warnings
 from pathlib import Path
 from typing import Any
@@ -68,10 +70,26 @@ async def call(tool: BaseTool, args: dict[str, Any]) -> str:
         return f"ERROR {type(exc).__name__}: {exc}"
 
 
+def _stdio_target(target: Any) -> Any:
+    """Pass APPROVAL_SECRET into the child. A Path target otherwise inherits a sanitized env."""
+    if not isinstance(target, Path):
+        return target
+    env: dict[str, str] = {}
+    secret = os.environ.get("APPROVAL_SECRET")
+    if secret:
+        # בלי זה הילד חותם עם סוד הדמו, וההורה עם הסוד של הסביבה
+        env["APPROVAL_SECRET"] = secret
+    return {
+        "mcpServers": {
+            "demo": {"command": sys.executable, "args": [str(target)], "env": env},
+        }
+    }
+
+
 async def demo(target: Any = SERVER) -> dict[str, str]:
     """List tools, split them, run READ freely, and show the WRITE gate in action."""
     # פותחים חיבור לשרת; הכלים ממשיכים לעבוד רק בתוך ה-context
-    async with MCPAdapter(target) as adapter:
+    async with MCPAdapter(_stdio_target(target)) as adapter:
         # מגלים את הכלים ומקבלים אותם ככלי LangChain
         tools = await adapter.list_tools()
         read, write = split_tools(tools)

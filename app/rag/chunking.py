@@ -38,6 +38,22 @@ def load_sections(profile_dir: Path, *, chunk_tokens: int, chunk_overlap: int) -
     matrix = profile_dir / "skills_matrix.csv"
     if matrix.is_file():
         sections.extend(_skills(matrix, chunk_tokens, chunk_overlap))
+    uploads = profile_dir / "uploads"
+    if uploads.is_dir():
+        # מסמך שהמשתמש צירף נשאר דאטה. הוא לא מורץ
+        for path in sorted(uploads.glob("*.md")):
+            sections.extend(_markdown(path, f"uploads/{path.name}", "client", chunk_tokens, chunk_overlap))
+        for path in sorted(uploads.glob("*.txt")):
+            sections.extend(
+                _split(
+                    f"uploads/{path.name}",
+                    "client",
+                    path.stem,
+                    path.read_text(encoding="utf-8"),
+                    chunk_tokens,
+                    chunk_overlap,
+                )
+            )
     return [item for item in sections if item.text.strip()]
 
 

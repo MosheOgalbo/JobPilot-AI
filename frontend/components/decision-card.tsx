@@ -1,0 +1,115 @@
+import { useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import type { Catalog, Decision, Pending } from "@/lib/types";
+
+function textOf(catalog: Catalog, key: string) {
+  return catalog[key] || key;
+}
+
+export function DecisionCard({
+  pending,
+  catalog,
+  busy,
+  onDecide,
+}: {
+  pending: Pending;
+  catalog: Catalog;
+  busy: boolean;
+  onDecide: (decision: Decision) => void;
+}) {
+  const [jobId, setJobId] = useState(pending.jobs?.[0]?.job_id || "");
+  const [subject, setSubject] = useState("");
+  const [body, setBody] = useState("");
+  const t = (key: string) => textOf(catalog, key);
+  const decisions = (pending.allowed_decisions || []).filter((kind) => kind !== "answer");
+  const primary = decisions.find((kind) => kind === "approve" || kind === "select") || decisions[0];
+
+  function label(kind: string) {
+    if (kind === "approve" || kind === "select") return t("approval.approve");
+    if (kind === "reject" || kind === "cancel") return t("approval.reject");
+    if (kind === "edit") return t("ui.edit");
+    return kind;
+  }
+
+  function decide(kind: Decision["type"]) {
+    if (kind === "select") {
+      onDecide({ type: "select", job_id: jobId || pending.jobs?.[0]?.job_id });
+      return;
+    }
+    if (kind === "edit") {
+      if (!subject.trim()) return;
+      onDecide({ type: "edit", args: { subject: subject.trim(), body: body.trim() || subject.trim() } });
+      return;
+    }
+    onDecide({ type: kind });
+  }
+
+  return (
+    <section className="flex flex-col gap-4 rounded-md bg-white p-4 shadow-sm">
+      <h2 className="text-balance text-lg font-semibold">{pending.question || t("approval.title")}</h2>
+      {(pending.issues || []).map((issue) => (
+        <p key={issue} className="text-pretty text-sm text-muted">
+          {issue}
+        </p>
+      ))}
+      {(pending.actions || []).map((action) => (
+        <div key={action.tool || action.preview} className="flex min-w-0 flex-col gap-2">
+          <p className="text-pretty">{action.preview || action.tool}</p>
+          <code dir="ltr" className="overflow-x-auto text-start text-xs text-muted">
+            {JSON.stringify(action.args || {})}
+          </code>
+        </div>
+      ))}
+      {(pending.jobs || []).length > 0 ? (
+        <div className="flex flex-col gap-2">
+          {(pending.jobs || []).map((job) => {
+            const id = job.job_id || "";
+            const selected = id === jobId;
+            return (
+              <button
+                key={id || job.title}
+                type="button"
+                aria-pressed={selected}
+                className={`min-w-0 rounded-md border px-3 py-3 text-start ${selected ? "border-accent bg-accent/5" : "border-ink/10"}`}
+                onClick={() => setJobId(id)}
+              >
+                <span className="block text-pretty font-semibold">
+                  {job.title} — {job.company}
+                </span>
+                <span dir="ltr" className="mt-1 block text-start text-sm tabular-nums text-muted">
+                  {Number.isFinite(job.score) ? job.score : ""} {id}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+      {decisions.includes("edit") ? (
+        <div className="flex flex-col gap-2">
+          <input
+            className="min-h-11 rounded-md border border-ink/15 px-3"
+            value={subject}
+            placeholder={t("ui.edit")}
+            aria-label={t("ui.edit")}
+            onChange={(event) => setSubject(event.target.value)}
+          />
+          <textarea
+            className="min-h-24 rounded-md border border-ink/15 px-3 py-2"
+            dir="auto"
+            value={body}
+            aria-label={t("ui.placeholder")}
+            onChange={(event) => setBody(event.target.value)}
+          />
+        </div>
+      ) : null}
+      <div className="flex flex-wrap gap-3">
+        {decisions.map((kind) => (
+          <Button key={kind} variant={kind === primary ? "primary" : "secondary"} disabled={busy} onClick={() => decide(kind)}>
+            {label(kind)}
+          </Button>
+        ))}
+      </div>
+    </section>
+  );
+}

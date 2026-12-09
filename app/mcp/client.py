@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import shlex
 import sys
 import warnings
@@ -32,7 +33,37 @@ class LoadedTools:
 def server_config(settings: Settings) -> dict[str, Any]:
     """Stdio config. ``{python}`` becomes this interpreter."""
     command = settings.mcp_server_command.replace("{python}", sys.executable)
-    return {"mcpServers": {"jobpilot": {"command": command, "args": shlex.split(settings.mcp_server_args)}}}
+    # ה-SDK מעביר לילד רק סביבה מצומצמת. בלי זה הסוד והמסד נעלמים כשאין קובץ .env
+    return {
+        "mcpServers": {
+            "jobpilot": {
+                "command": command,
+                "args": shlex.split(settings.mcp_server_args),
+                "env": child_env(settings),
+            }
+        }
+    }
+
+
+def child_env(settings: Settings) -> dict[str, str]:
+    """Values the MCP child must see even when they exist only in the parent process."""
+    env: dict[str, str] = {}
+    if settings.approval_secret is not None:
+        env["APPROVAL_SECRET"] = settings.approval_secret.get_secret_value()
+    if settings.database_url.strip():
+        env["DATABASE_URL"] = settings.database_url
+    env["APP_ENV"] = settings.app_env
+    env["JOBS_SOURCE"] = settings.jobs_source
+    if settings.exa_api_key is not None:
+        env["EXA_API_KEY"] = settings.exa_api_key.get_secret_value()
+    if settings.tavily_api_key is not None:
+        env["TAVILY_API_KEY"] = settings.tavily_api_key.get_secret_value()
+    # שומרים משתני בסיס שהתהליך עצמו צריך, אם הם כבר קיימים אצל ההורה
+    for key in ("PATH", "HOME", "LANG", "LC_ALL", "VIRTUAL_ENV"):
+        value = os.environ.get(key)
+        if value:
+            env[key] = value
+    return env
 
 
 async def load_tools(settings: Settings, target: Any | None = None) -> LoadedTools:

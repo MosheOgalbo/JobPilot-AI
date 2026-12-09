@@ -108,6 +108,12 @@ def test_short_secret_is_an_error() -> None:
     assert any(item.variable == "APPROVAL_SECRET" and item.severity == "error" for item in problems)
 
 
+def test_prod_requires_an_api_key() -> None:
+    """A public deploy without API_KEY is a startup error."""
+    problems = validate_settings_at_startup(_settings(app_env="prod", approval_secret=SecretStr("x" * 32)))
+    assert any(item.variable == "API_KEY" and item.severity == "error" for item in problems)
+
+
 def test_prod_rejects_published_example_secret() -> None:
     """The CI example is rejected in prod, and the value is not in the table."""
     problems = validate_settings_at_startup(_settings(app_env="prod", approval_secret=SecretStr(CI_APPROVAL_SECRET)))

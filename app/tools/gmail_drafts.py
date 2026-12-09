@@ -87,14 +87,20 @@ def _save(
         return DraftResult("failed", f"{tool_name} failed")
     path.parent.mkdir(parents=True, exist_ok=True)
     where = "local"
+    gmail_unavailable = False
     if gmail and settings.gmail_mode == "gmail_api":
         try:
             _gmail_api_draft(settings, payload)
             where = "gmail"
         except (OSError, ImportError, RuntimeError, ValueError):
+            # הספרייה או ההרשאות חסרות. הקובץ נשמר, וההודעה לא מעמידה פנים שנוצרה טיוטת Gmail
             where = "local"
+            gmail_unavailable = True
     path.write_text(json.dumps({"tool": tool_name, **payload}, ensure_ascii=False), encoding="utf-8")
-    message = f"draft created ({where}, not sent)"
+    if gmail_unavailable:
+        message = "draft saved locally; Gmail API was not used"
+    else:
+        message = f"draft created ({where}, not sent)"
     if fault == "timeout_after_write":
         return DraftResult("executed", message, confirm_timeout=True)
     return DraftResult("executed", message)

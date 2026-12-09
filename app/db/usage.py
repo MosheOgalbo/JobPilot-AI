@@ -196,9 +196,7 @@ class PostgresUsage:
             with connection(self._url) as conn:
                 current = read_totals(conn, profile_id)
                 seen_cost, seen_calls = read_seen(conn, thread_id)
-                updated, marked_cost, marked_calls = apply_turn(
-                    current, cost_usd, model_calls, seen_cost, seen_calls
-                )
+                updated, marked_cost, marked_calls = apply_turn(current, cost_usd, model_calls, seen_cost, seen_calls)
                 write_turn(conn, updated, thread_id, marked_cost, marked_calls)
         except Exception as exc:
             logger.warning("usage write failed type=%s", type(exc).__name__)

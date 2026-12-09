@@ -82,11 +82,13 @@ async def approved_write_call(
     final_args = args
     if decision.get("type") == "edit":
         edited = _edited_for(tool_name, decision)
-        try:
-            final_args = validate_edited_args(tool_name, edited)
-        except (ValidationError, ValueError):
-            _audit(state, tool_name, args, "refused", None, "edit failed validation")
-            return {"tool": tool_name, "status": "rejected"}
+        # None משאיר את הארגומנטים המקוריים. עריכת המייל לא נמרחת על המעקב
+        if edited is not None:
+            try:
+                final_args = validate_edited_args(tool_name, edited)
+            except (ValidationError, ValueError):
+                _audit(state, tool_name, args, "refused", None, "edit failed validation")
+                return {"tool": tool_name, "status": "rejected"}
     elif decision.get("type") != "approve":
         _audit(state, tool_name, args, "refused", None, "unknown decision")
         return {"tool": tool_name, "status": "rejected"}
@@ -110,14 +112,18 @@ async def approved_write_call(
     return {"tool": tool_name, "status": "executed", "result": str(result)}
 
 
-def _edited_for(tool_name: str, decision: dict[str, Any]) -> dict[str, Any]:
-    """An edit may target one tool inside a card that lists several."""
+def _edited_for(tool_name: str, decision: dict[str, Any]) -> dict[str, Any] | None:
+    """Args for this tool only. None keeps the original payload."""
     raw = decision.get("args")
-    if isinstance(raw, dict) and isinstance(raw.get(tool_name), dict):
-        return raw[tool_name]
-    if isinstance(raw, dict):
+    if not isinstance(raw, dict):
+        return None
+    nested = raw.get(tool_name)
+    if isinstance(nested, dict):
+        return nested
+    # המסך שולח נושא וגוף בלי שם כלי. זה שייך לטיוטת המייל, לא למעקב
+    if tool_name == "gmail_create_draft" and ("subject" in raw or "body" in raw):
         return raw
-    return {}
+    return None
 
 
 def _audit(

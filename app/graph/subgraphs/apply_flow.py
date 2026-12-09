@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
@@ -65,26 +65,38 @@ def collect_jobs(state: JobPilotState) -> dict[str, Any]:
 
 
 def fit_analyst(state: JobPilotState) -> dict[str, Any]:
-    """Score the first opening against evidence ids from this run."""
+    """Score every opening. The model sees the evidence text, not only the ids."""
     if state.get("limit_hit") or not state.get("jobs"):
         return {}
-    job = state["jobs"][0]
-    hits = deps().search_evidence(str(job.get("title") or ""))
-    allowed = {str(hit.get("evidence_id") or "") for hit in hits if hit.get("evidence_id")}
-    user = f"job_id={job.get('job_id')}\n{job.get('description')}\nevidence_ids={sorted(allowed)}"
-    value, update = ask(state, "main", JobFit, "fit_analyst", user)
-    if not isinstance(value, JobFit):
-        return {**update, "completed": ["fit_analyst"]}
-    fit = _fit_with_known_ids(value, allowed)
-    return {**update, "job_fits": [fit], "completed": ["fit_analyst"]}
+    running = cast(JobPilotState, dict(state))
+    fits: list[dict[str, Any]] = []
+    update: dict[str, Any] = {}
+    for job in state.get("jobs") or []:
+        # כל משרה נשאלת בנפרד, עם הראיות שלה, כדי שהדירוג לא יישען על המשרה הראשונה
+        allowed, user = _job_prompt(job, "")
+        value, update = ask(running, "main", JobFit, "fit_analyst", user)
+        running = cast(JobPilotState, {**running, **update})
+        if isinstance(value, JobFit):
+            fits.append(_fit_with_known_ids(value, allowed, str(job.get("job_id") or "")))
+        if update.get("limit_hit"):
+            break
+    fits.sort(key=_fit_rank, reverse=True)
+    return {**update, "job_fits": fits, "completed": ["fit_analyst"]}
 
 
 def select_job(state: JobPilotState) -> dict[str, Any]:
     """Pause so the user picks one opening. Nothing is written here."""
     cards = [
-        {"job_id": item.get("job_id"), "title": item.get("title"), "company": item.get("company")}
+        {
+            "job_id": item.get("job_id"),
+            "title": item.get("title"),
+            "company": item.get("company"),
+            "score": _fit_rank_for(state, str(item.get("job_id") or "")),
+        }
         for item in state.get("jobs") or []
     ]
+    # הציון הגבוה ראשון, כדי שהבחירה הראשונה במסך תהיה ההתאמה הטובה
+    cards.sort(key=_card_score, reverse=True)
     # הרשימה היא תצוגה. אין קריאה לכלי לפני ההמתנה
     choice = interrupt({"type": "select_job", "jobs": cards, "allowed_decisions": ["select", "cancel"]})
     if not isinstance(choice, dict) or choice.get("type") == "cancel" or not choice.get("job_id"):
@@ -101,13 +113,8 @@ def writer(state: JobPilotState) -> dict[str, Any]:
     if report and not report.get("passed"):
         count += 1
     job = _selected(state)
-    hits = deps().search_evidence(str(job.get("title") or ""))
-    allowed = {str(hit.get("evidence_id") or "") for hit in hits if hit.get("evidence_id")}
     issues = ", ".join(str(item) for item in report.get("issues") or [])
-    user = (
-        f"job_id={job.get('job_id')} company={job.get('company')}\n"
-        f"{job.get('description')}\nevidence_ids={sorted(allowed)}\nissues={issues}"
-    )
+    allowed, user = _job_prompt(job, f"issues={issues}")
     value, update = ask(state, "main", ApplicationDraft, "writer", user)
     if not isinstance(value, ApplicationDraft):
         return {**update, "rewrite_count": count, "completed": ["writer"]}
@@ -120,14 +127,18 @@ def critic(state: JobPilotState) -> dict[str, Any]:
     if state.get("limit_hit"):
         return {}
     draft = state.get("draft") or {}
-    user = f"subject={draft.get('subject')}\nbody={draft.get('body')}\nclaims={draft.get('claims')}"
+    job = _selected(state)
+    allowed, evidence = _job_prompt(job, "")
+    user = f"subject={draft.get('subject')}\nbody={draft.get('body')}\nclaims={draft.get('claims')}\n{evidence}"
     value, update = ask(state, "light", CriticReport, "critic", user)
     if value is None:
         return {**update, "completed": ["critic"]}
     report = value.model_dump()
-    if _unknown_claims(draft):
+    # הבדיקה בקוד לא סומכת על המודל: טענה בלי ראיה מהריצה הזו מפילה את הטיוטה
+    gaps = _unsupported_claims(draft, allowed)
+    if gaps:
         report["passed"] = False
-        report["issues"] = [*report.get("issues", []), "unknown evidence id"]
+        report["issues"] = [*report.get("issues", []), *gaps]
     return {**update, "critic_report": report, "completed": ["critic"]}
 
 
@@ -222,7 +233,66 @@ def _selected(state: JobPilotState) -> dict[str, Any]:
     return jobs[0] if jobs else {}
 
 
-def _fit_with_known_ids(fit: JobFit, allowed: set[str]) -> dict[str, Any]:
+def _job_prompt(job: dict[str, Any], extra: str) -> tuple[set[str], str]:
+    """Retrieve evidence for this opening and put the text in the model message."""
+    hits = deps().search_evidence(_job_query(job))
+    allowed: set[str] = set()
+    lines: list[str] = []
+    for hit in hits:
+        evidence_id = str(hit.get("evidence_id") or "").strip()
+        if not evidence_id:
+            continue
+        allowed.add(evidence_id)
+        # הטקסט עצמו חייב להופיע. מזהה בלי קטע לא מאפשר למודל לבדוק תמיכה
+        text = str(hit.get("text") or "").strip()
+        lines.append(f"[{evidence_id}] {text}")
+    block = "\n".join(lines) if lines else "(none)"
+    user = (
+        f"job_id={job.get('job_id')} company={job.get('company')}\n"
+        f"{job.get('description')}\n<evidence>\n{block}\n</evidence>"
+    )
+    if extra:
+        user = f"{user}\n{extra}"
+    return allowed, user
+
+
+def _job_query(job: dict[str, Any]) -> str:
+    """Title plus the posting, so retrieval is not only the job title."""
+    title = str(job.get("title") or "")
+    description = str(job.get("description") or "")
+    cleaned = description.replace("<<<UNTRUSTED", " ").replace(">>>", " ")
+    return f"{title}\n{cleaned}"[:800]
+
+
+def _fit_rank(fit: dict[str, Any]) -> int:
+    """met counts more than partial. missing does not raise the score."""
+    score = 0
+    for item in fit.get("requirements") or []:
+        status = item.get("status")
+        if status == "met":
+            score += 2
+        elif status == "partial":
+            score += 1
+    return score
+
+
+def _card_score(card: dict[str, Any]) -> int:
+    """Sort key for a job card. A missing score stays at the bottom."""
+    score = card.get("score")
+    if isinstance(score, int):
+        return score
+    return 0
+
+
+def _fit_rank_for(state: JobPilotState, job_id: str) -> int:
+    """The score already stored for this opening, or zero."""
+    for fit in state.get("job_fits") or []:
+        if str(fit.get("job_id") or "") == job_id:
+            return _fit_rank(fit)
+    return 0
+
+
+def _fit_with_known_ids(fit: JobFit, allowed: set[str], job_id: str) -> dict[str, Any]:
     """Drop citations that were not retrieved. A covered requirement then becomes missing."""
     requirements: list[dict[str, Any]] = []
     for item in fit.requirements:
@@ -231,7 +301,7 @@ def _fit_with_known_ids(fit: JobFit, allowed: set[str]) -> dict[str, Any]:
         if status in ("met", "partial") and not ids:
             status = "missing"
         requirements.append({"requirement": item.requirement, "status": status, "evidence_ids": ids})
-    return {"job_id": fit.job_id, "summary": fit.summary, "requirements": requirements}
+    return {"job_id": job_id or fit.job_id, "summary": fit.summary, "requirements": requirements}
 
 
 def _draft_with_known_ids(draft: ApplicationDraft, allowed: set[str], job_id: str) -> dict[str, Any]:
@@ -252,6 +322,16 @@ def _draft_with_known_ids(draft: ApplicationDraft, allowed: set[str], job_id: st
     }
 
 
-def _unknown_claims(draft: dict[str, Any]) -> bool:
-    """True when a claim survived with an id that is not in its own list."""
-    return any(not claim.get("evidence_ids") for claim in draft.get("claims") or [])
+def _unsupported_claims(draft: dict[str, Any], allowed: set[str]) -> list[str]:
+    """Issues the code can prove without trusting the critic model."""
+    claims = draft.get("claims") or []
+    issues: list[str] = []
+    # גוף בלי אף טענה ששרדה את הסינון הוא טיוטה בלי כיסוי
+    if str(draft.get("body") or "").strip() and not claims:
+        issues.append("draft has no supported claims")
+    for claim in claims:
+        ids = [str(item) for item in claim.get("evidence_ids") or [] if str(item).strip()]
+        if not ids or any(item not in allowed for item in ids):
+            issues.append("unknown evidence id")
+            break
+    return issues

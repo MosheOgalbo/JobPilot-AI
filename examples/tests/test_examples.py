@@ -87,7 +87,7 @@ def test_fallback_disabled_raises_after_retries():
 def test_resilient_runnable_falls_back():
     # אותו רעיון לקריאה ישירה מתוך צומת
     primary = FailingChatModel(messages=iter([]), status_code=500)
-    settings = ex01.LLMSettings(model_max_retries=1)
+    settings = ex01.LLMSettings(model_max_retries=1, fallback_enabled=True)
     runnable = ex01.build_resilient_runnable(settings, primary, [scripted("fb answer")])
     assert runnable.invoke("x").content == "fb answer"
     assert primary.calls == 2

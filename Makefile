@@ -13,6 +13,8 @@ check-env:       ## validate .env and print what is missing
 	$(PY) -m scripts.check_env
 db-up:           ## start Postgres (waits for healthy)
 	docker compose up -d --wait db
+app-up:          ## start Postgres and the API container
+	docker compose --profile app up -d --build --wait
 db-down:         ## stop Postgres (data kept)
 	docker compose down
 db-reset:        ## DELETE the DB volume and start fresh (asks nothing: be careful)
@@ -37,4 +39,4 @@ demo:            ## the scripted 7-minute demo for the course presentation
 	$(PY) -m scripts.demo
 run:             ## start the API + UI on http://127.0.0.1:8000
 	$(PY) -m uvicorn app.api.main:app --reload
-.PHONY: help setup examples check-env db-up db-down db-reset seed test test-int lint fmt typecheck smoke eval demo run
+.PHONY: help setup examples check-env db-up app-up db-down db-reset seed test test-int lint fmt typecheck smoke eval demo run

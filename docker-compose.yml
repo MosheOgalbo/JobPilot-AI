@@ -24,5 +24,35 @@ services:
         limits:
           memory: 256m                   # פיילוט: אין צורך ביותר
 
+  # לא עולה עם make db-up. הפעלה: docker compose --profile app up -d --build
+  app:
+    profiles: ["app"]
+    build: .
+    env_file:
+      - .env
+    environment:
+      API_HOST: 0.0.0.0
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-jobpilot}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-jobpilot}
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    volumes:
+      - ./data/runtime:/app/data/runtime
+      - ./data/profile:/app/data/profile
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    profiles: ["app"]
+    build: ./frontend
+    environment:
+      API_INTERNAL_URL: http://app:8000
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - app
+    restart: unless-stopped
+
 volumes:
   db-data:

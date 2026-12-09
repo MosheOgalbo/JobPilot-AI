@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from app.api.main import create_app
 from app.db.usage import MemoryUsage
@@ -37,11 +38,19 @@ def parse_sse(text: str) -> list[tuple[str, dict[str, Any]]]:
     return events
 
 
-def _client(rate: int = 20, ready: ReadyReport | None = None):
+def _client(
+    rate: int = 20,
+    ready: ReadyReport | None = None,
+    api_key: str | None = None,
+    store_document: Any = None,
+):
     """One app around a scripted apply graph."""
     ports, writers = deps_for(intent("apply"), fit(), draft(), critic(True))
     graph = build_graph(ports)
-    chosen = settings(rate_limit_per_minute=rate)
+    extra: dict[str, Any] = {}
+    if api_key is not None:
+        extra["api_key"] = SecretStr(api_key)
+    chosen = settings(rate_limit_per_minute=rate, **extra)
     wiped = {"calls": 0}
 
     def wipe() -> dict[str, int]:
@@ -60,6 +69,7 @@ def _client(rate: int = 20, ready: ReadyReport | None = None):
             }
         ],
         wipe_profile=wipe,
+        store_document=store_document,
         ready=ready or ReadyReport(database=True, checkpointer=True, mcp=True, model_config=True),
     )
     app = create_app(service=service, settings=chosen)
@@ -228,6 +238,26 @@ def test_oversized_body_is_rejected() -> None:
     assert "too large" in response.json()["message"].lower()
 
 
+def test_api_key_locks_private_routes_and_ignores_the_client_user() -> None:
+    """A configured key is required. Health stays open. The client cannot pick another profile."""
+    from starlette.requests import Request
+
+    from app.api.deps import request_profile
+
+    key = "api-test-key-not-a-secret-value"
+    client, _writers, _wiped = _client(api_key=key)
+    locked = settings(api_key=SecretStr(key))
+    scope = {"type": "http", "headers": [(b"x-jobpilot-user", b"someone-else")], "method": "GET", "path": "/"}
+    assert request_profile(Request(scope), locked, "someone-else") == locked.profile_id
+    with client:
+        assert client.get("/health").status_code == 200
+        assert client.get("/api/access").json() == {"required": True}
+        assert client.get("/api/audit").status_code == 401
+        assert client.get("/api/audit").json()["code"] == "unauthorized"
+        opened = client.get("/api/audit", headers={"x-jobpilot-key": key})
+    assert opened.status_code == 200
+
+
 def test_audit_and_profile_wipe_are_explicit() -> None:
     """Audit is readable. Wipe runs only when the client asks."""
     client, _writers, wiped = _client()
@@ -239,6 +269,39 @@ def test_audit_and_profile_wipe_are_explicit() -> None:
     assert "detail" not in rows.json()["rows"][0]
     assert deleted.json() == {"chroma_deleted": 2, "tracker_deleted": 1}
     assert wiped["calls"] == 1
+
+
+def test_profile_document_upload_is_an_explicit_user_action() -> None:
+    """A client file is stored only when the user uploads it. A bad type is refused."""
+    from app.errors import DocumentRejectedError
+
+    seen: dict[str, bytes] = {}
+
+    def store(name: str, raw: bytes) -> dict[str, object]:
+        seen["name"] = raw
+        return {"filename": name, "changed": 1}
+
+    client, _writers, _wiped = _client(store_document=store)
+    with client:
+        saved = client.post(
+            "/api/profile/documents",
+            files={"file": ("note.md", b"# Role\n\nBuilt APIs.", "text/markdown")},
+        )
+    assert saved.status_code == 200
+    assert saved.json()["filename"] == "note.md"
+    assert b"Built APIs" in seen["name"]
+
+    def reject(_name: str, _raw: bytes) -> dict[str, object]:
+        raise DocumentRejectedError
+
+    rejected_client, _writers, _wiped = _client(store_document=reject)
+    with rejected_client:
+        rejected = rejected_client.post(
+            "/api/profile/documents",
+            files={"file": ("photo.png", b"not-text", "image/png")},
+        )
+    assert rejected.status_code == 422
+    assert rejected.json()["code"] == "document"
 
 
 def test_home_page_is_hebrew_rtl() -> None:

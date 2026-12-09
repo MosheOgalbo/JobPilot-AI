@@ -33,6 +33,14 @@ class InvalidDecisionsError(JobPilotError):
     """The decision does not match the pending action."""
 
 
+class UnauthorizedError(JobPilotError):
+    """The caller did not present the configured API key."""
+
+
+class DocumentRejectedError(JobPilotError):
+    """The uploaded file is not plain text within the size limit."""
+
+
 class RateLimitError(JobPilotError):
     """This client sent more requests than the per-minute budget allows."""
 

@@ -1,0 +1,9 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-heebo), "Arial Hebrew", system-ui, sans-serif;
+  --color-paper: #f4f1ea;
+  --color-ink: #1c1915;
+  --color-muted: #5c564c;
+  --color-accent: #1f3a34;
+}

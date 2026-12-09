@@ -1,0 +1,287 @@
+"use client";
+
+import { FormEvent, useEffect, useRef, useState } from "react";
+
+import { AccountPanel } from "@/components/account-panel";
+import { DecisionCard } from "@/components/decision-card";
+import { MessageLog, type LogEntry } from "@/components/message-log";
+import { Button } from "@/components/ui/button";
+import { getAccess, getAudit, getCatalog, getMemory, getReadyMessage, getThread, getUsage, postChat, postResume, uploadDocument, wipeProfile } from "@/lib/api";
+import type { AuditRow, Catalog, Decision, Lang, Pending, StreamEvent, Usage } from "@/lib/types";
+
+let nextId = 1;
+
+function userId(): string {
+  const existing = localStorage.getItem("jobpilot-user");
+  if (existing) return existing;
+  const created = crypto.randomUUID();
+  localStorage.setItem("jobpilot-user", created);
+  return created;
+}
+
+function textOf(catalog: Catalog, key: string) {
+  return catalog[key] || key;
+}
+
+export function ChatApp() {
+  const [lang, setLang] = useState<Lang>("he");
+  const [catalog, setCatalog] = useState<Catalog>({});
+  const [entries, setEntries] = useState<LogEntry[]>([]);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [draft, setDraft] = useState("");
+  const [waiting, setWaiting] = useState(false);
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const [memory, setMemory] = useState<string[]>([]);
+  const [usage, setUsage] = useState<Usage | null>(null);
+  const [audit, setAudit] = useState<AuditRow[]>([]);
+  const [apiKey, setApiKey] = useState("");
+  const [keyRequired, setKeyRequired] = useState(false);
+  const [notice, setNotice] = useState("");
+  const liveAnswer = useRef<number | null>(null);
+
+  const t = (key: string) => textOf(catalog, key);
+
+  function push(role: LogEntry["role"], text: string) {
+    if (!text) return;
+    setEntries((current) => [...current, { id: nextId++, role, text }]);
+  }
+
+  function showAnswer(text: string) {
+    if (!text) return;
+    setEntries((current) => {
+      const existing = liveAnswer.current;
+      if (existing !== null && current.some((entry) => entry.id === existing)) {
+        return current.map((entry) => (entry.id === existing ? { ...entry, text } : entry));
+      }
+      const id = nextId++;
+      liveAnswer.current = id;
+      return [...current, { id, role: "assistant", text }];
+    });
+  }
+
+  function apply(event: StreamEvent) {
+    if (event.event === "start" && event.data.thread_id) {
+      const id = String(event.data.thread_id);
+      setThreadId(id);
+      localStorage.setItem("jobpilot-thread", id);
+    }
+    if (event.event === "step") push("step", String(event.data.label || event.data.node || ""));
+    if (event.event === "token") showAnswer(String(event.data.text || ""));
+    if (event.event === "interrupt") {
+      liveAnswer.current = null;
+      if (event.data.question) push("assistant", String(event.data.question));
+      setPending(event.data as Pending);
+    }
+    if (event.event === "done") showAnswer(String(event.data.answer || ""));
+    if (event.event === "error") push("assistant", String(event.data.message || t("error.internal")));
+  }
+
+  async function refreshSide(key: string, id: string) {
+    const [items, totals, rows] = await Promise.all([getMemory(id, key), getUsage(id, key), getAudit(id, key)]);
+    setMemory(items);
+    setUsage(totals);
+    setAudit(rows);
+  }
+
+  useEffect(() => {
+    const storedLang = localStorage.getItem("jobpilot-lang");
+    const initial: Lang = storedLang === "en" ? "en" : "he";
+    const storedKey = sessionStorage.getItem("jobpilot-api-key") || "";
+    const storedThread = localStorage.getItem("jobpilot-thread");
+    setLang(initial);
+    setApiKey(storedKey);
+    setThreadId(storedThread);
+    document.documentElement.lang = initial;
+    document.documentElement.dir = initial === "he" ? "rtl" : "ltr";
+    const id = userId();
+    void (async () => {
+      const messages = await getCatalog(initial);
+      setCatalog(messages);
+      const required = await getAccess();
+      setKeyRequired(required);
+      const ready = await getReadyMessage();
+      if (ready) setNotice(ready);
+      if (!storedThread) return;
+      const thread = await getThread(storedThread, id, storedKey);
+      if (!thread) {
+        localStorage.removeItem("jobpilot-thread");
+        setThreadId(null);
+        return;
+      }
+      const restored: LogEntry[] = (thread.messages || []).map((item) => ({
+        id: nextId++,
+        role: item.role === "user" ? "user" : "assistant",
+        text: item.content || "",
+      }));
+      const answer = thread.answer || "";
+      if (answer && !restored.some((item) => item.role === "assistant" && item.text === answer)) {
+        restored.push({ id: nextId++, role: "assistant", text: answer });
+      }
+      const question = thread.pending?.question || "";
+      if (question && !restored.some((item) => item.text === question)) {
+        restored.push({ id: nextId++, role: "assistant", text: question });
+      }
+      setEntries(restored);
+      setPending(thread.pending);
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (Object.keys(catalog).length === 0) return;
+    void refreshSide(apiKey, userId());
+  }, [catalog, apiKey]);
+
+  async function run(task: () => Promise<string | null>) {
+    setWaiting(true);
+    setNotice("");
+    try {
+      const message = await task();
+      if (message) setNotice(message);
+      await refreshSide(apiKey, userId());
+    } finally {
+      setWaiting(false);
+    }
+  }
+
+  async function sendMessage(event: FormEvent) {
+    event.preventDefault();
+    const content = draft.trim();
+    if (!content || waiting) return;
+    setDraft("");
+    liveAnswer.current = null;
+    push("user", content);
+    if (pending?.type === "clarify") {
+      setPending(null);
+      if (!threadId) return;
+      await run(() => postResume(threadId, userId(), apiKey, lang, { type: "answer", value: content }, apply));
+      return;
+    }
+    await run(() => postChat(userId(), apiKey, lang, threadId ? { message: content, thread_id: threadId } : { message: content }, apply));
+  }
+
+  async function decide(decision: Decision) {
+    if (!threadId || waiting) return;
+    setPending(null);
+    await run(() => postResume(threadId, userId(), apiKey, lang, decision, apply));
+  }
+
+  return (
+    <div className="flex h-dvh flex-col bg-paper text-ink">
+      <header className="sticky top-0 z-10 flex items-center justify-between gap-4 bg-accent px-4 py-4 text-paper">
+        <h1 className="text-balance text-xl font-semibold">{t("ui.title")}</h1>
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          {keyRequired ? (
+            <input
+              className="min-h-11 min-w-0 rounded-md border border-paper/30 bg-transparent px-3 text-paper"
+              type="password"
+              autoComplete="off"
+              placeholder={t("ui.api_key")}
+              aria-label={t("ui.api_key")}
+              value={apiKey}
+              onChange={(event) => {
+                const value = event.target.value.trim();
+                setApiKey(value);
+                sessionStorage.setItem("jobpilot-api-key", value);
+              }}
+            />
+          ) : null}
+          <Button
+            variant="quiet"
+            onClick={() => {
+              setThreadId(null);
+              localStorage.removeItem("jobpilot-thread");
+              setEntries([]);
+              setPending(null);
+              setNotice("");
+            }}
+          >
+            {t("ui.new_chat")}
+          </Button>
+          <Button
+            variant="quiet"
+            onClick={() => {
+              const next: Lang = lang === "he" ? "en" : "he";
+              setLang(next);
+              localStorage.setItem("jobpilot-lang", next);
+              document.documentElement.lang = next;
+              document.documentElement.dir = next === "he" ? "rtl" : "ltr";
+              void getCatalog(next).then(setCatalog);
+            }}
+          >
+            {t("ui.language")}
+          </Button>
+        </div>
+      </header>
+      <main className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 scroll-pt-20 flex-col gap-6 px-4 py-6">
+        <MessageLog entries={entries} empty={t("ui.empty")} />
+        {pending ? <DecisionCard pending={pending} catalog={catalog} busy={waiting} onDecide={(decision) => void decide(decision)} /> : null}
+        <form className="sticky bottom-0 z-10 flex flex-col gap-2 bg-paper pb-[max(0.25rem,env(safe-area-inset-bottom))]" onSubmit={(event) => void sendMessage(event)}>
+          {notice ? (
+            <p className="text-pretty text-sm text-ink" role="alert">
+              {notice}
+            </p>
+          ) : null}
+          {waiting ? <p className="text-sm text-muted">{t("ui.thinking")}</p> : null}
+          <div className="flex items-end gap-3">
+            <textarea
+              className="min-h-24 min-w-0 flex-1 rounded-md border border-ink/15 bg-white px-3 py-2"
+              rows={3}
+              required
+              maxLength={4000}
+              dir="auto"
+              value={draft}
+              placeholder={pending?.question || t("ui.placeholder")}
+              aria-label={t("ui.placeholder")}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+            <Button type="submit" disabled={waiting}>
+              {t("ui.send")}
+            </Button>
+          </div>
+          <label className="inline-flex min-h-11 w-fit cursor-pointer items-center rounded-md border border-ink/15 bg-paper px-4 py-2 text-sm font-semibold">
+            {t("ui.attach")}
+            <input
+              className="sr-only"
+              type="file"
+              accept=".md,.txt,.pdf,text/plain,text/markdown,application/pdf"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                void (async () => {
+                  const result = await uploadDocument(userId(), apiKey, file);
+                  setNotice(result.ok ? t("ui.document_saved").replace("{name}", String(result.filename || file.name)) : result.message || t("error.document"));
+                })();
+              }}
+            />
+          </label>
+        </form>
+        <details className="flex flex-col gap-4">
+          <summary className="cursor-pointer font-semibold">{t("ui.details")}</summary>
+          <AccountPanel
+            catalog={catalog}
+            memory={memory}
+            usage={usage}
+            audit={audit}
+            onWipe={() => {
+              void (async () => {
+                const ok = await wipeProfile(userId(), apiKey);
+                if (!ok) {
+                  setNotice(t("error.internal"));
+                  return;
+                }
+                setMemory([]);
+                setAudit([]);
+                setUsage({ cost_usd: 0, model_calls: 0, run_count: 0 });
+                setThreadId(null);
+                localStorage.removeItem("jobpilot-thread");
+                setEntries([]);
+                setPending(null);
+              })();
+            }}
+          />
+        </details>
+      </main>
+    </div>
+  );
+}
