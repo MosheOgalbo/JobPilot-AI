@@ -1,4 +1,6 @@
-# Pilot database only: one small Postgres, one volume, one healthcheck. (Pattern: llmops-scan/docker-example/04-postgres/compose.yaml)
+# ברירת מחדל: docker compose up --build -d מרים את Postgres, את ה-API ואת הפרונט.
+# make db-up עדיין מרים רק את db, כי הוא מציין את השירות במפורש.
+# (Postgres: llmops-scan/docker-example/04-postgres/compose.yaml)
 name: jobpilot
 
 services:
@@ -24,9 +26,7 @@ services:
         limits:
           memory: 256m                   # פיילוט: אין צורך ביותר
 
-  # לא עולה עם make db-up. הפעלה: docker compose --profile app up -d --build
   app:
-    profiles: ["app"]
     build: .
     env_file:
       - .env
@@ -45,7 +45,6 @@ services:
     restart: unless-stopped
 
   web:
-    profiles: ["app"]
     build: ./frontend
     environment:
       API_INTERNAL_URL: http://app:8000

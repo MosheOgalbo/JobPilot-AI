@@ -13,8 +13,8 @@ check-env:       ## validate .env and print what is missing
 	$(PY) -m scripts.check_env
 db-up:           ## start Postgres (waits for healthy)
 	docker compose up -d --wait db
-app-up:          ## start Postgres and the API container
-	docker compose --profile app up -d --build --wait
+app-up:          ## start Postgres, the API, and the frontend
+	docker compose up -d --build --wait
 db-down:         ## stop Postgres (data kept)
 	docker compose down
 db-reset:        ## DELETE the DB volume and start fresh (asks nothing: be careful)

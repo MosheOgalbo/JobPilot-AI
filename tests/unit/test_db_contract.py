@@ -19,6 +19,9 @@ def test_compose_is_a_single_local_postgres() -> None:
     assert "db-data" in text
     assert "pgadmin" not in text.lower()
     assert "redis" not in text.lower()
+    assert "profiles:" not in text
+    assert "\n  app:\n" in text
+    assert "\n  web:\n" in text
 
 
 def test_schema_keeps_the_idempotency_key_and_the_job_table() -> None:
