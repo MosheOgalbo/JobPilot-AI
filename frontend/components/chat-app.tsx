@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { AccountPanel } from "@/components/account-panel";
 import { DecisionCard } from "@/components/decision-card";
-import { MessageLog, type LogEntry } from "@/components/message-log";
+import { AssistantMark, MessageLog, type LogEntry } from "@/components/message-log";
 import { Button } from "@/components/ui/button";
 import { getAccess, getAudit, getCatalog, getMemory, getReadyMessage, getThread, getUsage, postChat, postResume, uploadDocument, wipeProfile } from "@/lib/api";
 import type { AuditRow, Catalog, Decision, Lang, Pending, StreamEvent, Usage } from "@/lib/types";
@@ -38,7 +38,12 @@ export function ChatApp() {
   const [keyRequired, setKeyRequired] = useState(false);
   const [notice, setNotice] = useState("");
   const [attachment, setAttachment] = useState<File | null>(null);
+  const [queuedNote, setQueuedNote] = useState("");
   const liveAnswer = useRef<number | null>(null);
+  const waitingRef = useRef(false);
+  const threadRef = useRef<string | null>(null);
+  const pendingRef = useRef<Pending | null>(null);
+  const queueRef = useRef<{ text: string; file: File | null }[]>([]);
 
   const t = (key: string) => textOf(catalog, key);
 
@@ -63,6 +68,7 @@ export function ChatApp() {
   function apply(event: StreamEvent) {
     if (event.event === "start" && event.data.thread_id) {
       const id = String(event.data.thread_id);
+      threadRef.current = id;
       setThreadId(id);
       localStorage.setItem("jobpilot-thread", id);
     }
@@ -70,10 +76,16 @@ export function ChatApp() {
     if (event.event === "token") showAnswer(String(event.data.text || ""));
     if (event.event === "interrupt") {
       liveAnswer.current = null;
+      const card = event.data as Pending;
+      pendingRef.current = card;
       if (event.data.question) push("assistant", String(event.data.question));
-      setPending(event.data as Pending);
+      setPending(card);
     }
-    if (event.event === "done") showAnswer(String(event.data.answer || ""));
+    if (event.event === "done") {
+      pendingRef.current = null;
+      setPending(null);
+      showAnswer(String(event.data.answer || ""));
+    }
     if (event.event === "error") push("assistant", String(event.data.message || t("error.internal")));
   }
 
@@ -91,6 +103,7 @@ export function ChatApp() {
     const storedThread = localStorage.getItem("jobpilot-thread");
     setLang(initial);
     setApiKey(storedKey);
+    threadRef.current = storedThread;
     setThreadId(storedThread);
     document.documentElement.lang = initial;
     document.documentElement.dir = initial === "he" ? "rtl" : "ltr";
@@ -123,6 +136,7 @@ export function ChatApp() {
         restored.push({ id: nextId++, role: "assistant", text: question });
       }
       setEntries(restored);
+      pendingRef.current = thread.pending;
       setPending(thread.pending);
     })();
   }, []);
@@ -133,6 +147,7 @@ export function ChatApp() {
   }, [catalog, apiKey]);
 
   async function run(task: () => Promise<string | null>) {
+    waitingRef.current = true;
     setWaiting(true);
     setNotice("");
     try {
@@ -140,49 +155,79 @@ export function ChatApp() {
       if (message) setNotice(message);
       await refreshSide(apiKey, userId());
     } finally {
+      waitingRef.current = false;
       setWaiting(false);
     }
   }
 
-  async function messageWithFile(content: string): Promise<string | null> {
-    if (!attachment) return content;
-    const result = await uploadDocument(userId(), apiKey, attachment);
+  async function messageWithFile(content: string, file: File | null): Promise<string | null> {
+    if (!file) return content;
+    const result = await uploadDocument(userId(), apiKey, file);
     if (!result.ok) {
       setNotice(result.message || t("error.document"));
       return null;
     }
-    const name = String(result.filename || attachment.name);
-    setAttachment(null);
+    const name = String(result.filename || file.name);
     const note = t("ui.attached").replace("{name}", name);
     return content ? `${content}\n\n${note}` : note;
+  }
+
+  async function deliver(text: string, file: File | null, shown = false) {
+    const message = await messageWithFile(text, file);
+    if (!message) return;
+    liveAnswer.current = null;
+    if (!shown) push("user", message);
+    const current = threadRef.current;
+    if (pendingRef.current?.type === "clarify" && current) {
+      pendingRef.current = null;
+      setPending(null);
+      await run(() => postResume(current, userId(), apiKey, lang, { type: "answer", value: message }, apply));
+      return;
+    }
+    await run(() => postChat(userId(), apiKey, lang, current ? { message, thread_id: current } : { message }, apply));
+  }
+
+  async function pump() {
+    const held = pendingRef.current;
+    if (waitingRef.current || (held && held.type !== "clarify")) return;
+    const next = queueRef.current.shift();
+    if (!next) {
+      setQueuedNote("");
+      return;
+    }
+    await deliver(next.text, next.file, true);
+    await pump();
+  }
+
+  function hold(text: string, file: File | null) {
+    queueRef.current.push({ text, file });
+    push("user", text || file?.name || "");
+    setQueuedNote(t("ui.queued"));
   }
 
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
     const content = draft.trim();
-    if ((!content && !attachment) || waiting) return;
-    setWaiting(true);
-    const message = await messageWithFile(content);
-    if (!message) {
-      setWaiting(false);
-      return;
-    }
+    const file = attachment;
+    if (!content && !file) return;
     setDraft("");
-    liveAnswer.current = null;
-    push("user", message);
-    if (pending?.type === "clarify") {
-      setPending(null);
-      if (!threadId) return;
-      await run(() => postResume(threadId, userId(), apiKey, lang, { type: "answer", value: message }, apply));
+    setAttachment(null);
+    const card = pendingRef.current;
+    if (waitingRef.current || (card && card.type !== "clarify")) {
+      hold(content, file);
       return;
     }
-    await run(() => postChat(userId(), apiKey, lang, threadId ? { message, thread_id: threadId } : { message }, apply));
+    await deliver(content, file);
+    await pump();
   }
 
   async function decide(decision: Decision) {
-    if (!threadId || waiting) return;
+    const current = threadRef.current;
+    if (!current || waitingRef.current) return;
+    pendingRef.current = null;
     setPending(null);
-    await run(() => postResume(threadId, userId(), apiKey, lang, decision, apply));
+    await run(() => postResume(current, userId(), apiKey, lang, decision, apply));
+    await pump();
   }
 
   return (
@@ -212,6 +257,10 @@ export function ChatApp() {
               localStorage.removeItem("jobpilot-thread");
               setEntries([]);
               setPending(null);
+              pendingRef.current = null;
+              threadRef.current = null;
+              queueRef.current = [];
+              setQueuedNote("");
               setNotice("");
             }}
           >
@@ -233,7 +282,7 @@ export function ChatApp() {
         </div>
       </header>
       <main className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col px-4">
-        <MessageLog entries={entries} empty={t("ui.empty")} />
+        <MessageLog entries={entries} empty={t("ui.empty")} assistantLabel={t("ui.assistant")} />
         <div className="flex shrink-0 flex-col bg-paper">
           {pending ? (
             <div className="max-h-[40vh] overflow-y-auto py-3">
@@ -246,7 +295,13 @@ export function ChatApp() {
               {notice}
             </p>
           ) : null}
-          {waiting ? <p className="text-sm text-muted">{t("ui.thinking")}</p> : null}
+          {waiting ? (
+            <p className="flex items-center gap-3 text-sm text-muted">
+              <AssistantMark label={t("ui.assistant")} />
+              {t("ui.thinking")}
+            </p>
+          ) : null}
+          {queuedNote ? <p className="text-pretty text-sm text-muted">{queuedNote}</p> : null}
           <div className="flex items-end gap-3">
             <textarea
               className="min-h-24 min-w-0 flex-1 rounded-md border border-ink/15 bg-white px-3 py-2"
@@ -259,7 +314,7 @@ export function ChatApp() {
               aria-label={t("ui.placeholder")}
               onChange={(event) => setDraft(event.target.value)}
             />
-            <Button type="submit" disabled={waiting}>
+            <Button type="submit" disabled={!draft.trim() && !attachment}>
               {t("ui.send")}
             </Button>
           </div>
