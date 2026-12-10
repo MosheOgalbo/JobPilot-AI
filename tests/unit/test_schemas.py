@@ -31,6 +31,14 @@ def test_missing_without_evidence_is_valid() -> None:
     assert job.requirements[0].status == "missing"
 
 
+def test_unknown_drops_citations_and_is_not_missing() -> None:
+    """Not enough information is unknown. A stray id does not become proof."""
+    fit = RequirementFit(requirement="Kubernetes", status="unknown", evidence_ids=["ev-1"])
+    assert fit.status == "unknown"
+    assert fit.evidence_ids == []
+    assert fit.importance == "required"
+
+
 def test_partial_with_evidence_is_valid() -> None:
     """One real id is enough for a partial match."""
     fit = RequirementFit(requirement="Python", status="partial", evidence_ids=["ev-1"])

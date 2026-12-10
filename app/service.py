@@ -535,7 +535,13 @@ async def _store_reply(graph: Any, thread_id: str, payload: dict[str, Any], answ
     """Keep the local answer on the thread so the next message can continue."""
     saved = list(payload.get("messages") or [])
     saved.append(AIMessage(content=answer))
-    await graph.aupdate_state(_config(thread_id), {"messages": saved, "answer": answer}, as_node="respond")
+    update: dict[str, Any] = {"messages": saved, "answer": answer}
+    # ברכה מקומית עדיין שומרת שפה, כדי שהזיכרון ידע באיזו שפה להמשיך
+    if payload.get("language") in {"he", "en"}:
+        update["language"] = payload["language"]
+    if payload.get("profile_id"):
+        update["profile_id"] = str(payload["profile_id"])
+    await graph.aupdate_state(_config(thread_id), update, as_node="respond")
 
 
 def _message_of(payload: Any) -> str:

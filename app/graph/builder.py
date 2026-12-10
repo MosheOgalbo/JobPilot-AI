@@ -12,9 +12,10 @@ from langgraph.graph.state import CompiledStateGraph
 
 from app.graph.deps import GraphDeps
 from app.graph.nodes.common import bind_deps
+from app.graph.nodes.plan import advance, compose
 from app.graph.nodes.preprocess import preprocess_hebrew, route_from_start
 from app.graph.nodes.supervisor import clarify, respond, supervisor
-from app.graph.routing import route_by_intent
+from app.graph.routing import route_after_advance, route_by_intent
 from app.graph.state import JobPilotState
 from app.graph.subgraphs.apply_flow import build_apply_flow
 from app.graph.subgraphs.links_flow import build_links_flow
@@ -45,7 +46,7 @@ def build_graph(
     deps: GraphDeps,
     checkpointer: Any | None = None,
 ) -> CompiledStateGraph[Any, Any, Any, Any]:
-    """Supervisor, clarify, four wrapped flows, then respond. The checkpointer enables interrupts."""
+    """Supervisor, clarify, up to two flows, then a composed reply. The checkpointer enables interrupts."""
     bind_deps(deps)
     graph = StateGraph(JobPilotState)
     graph.add_node("preprocess_hebrew", preprocess_hebrew)
@@ -55,6 +56,8 @@ def build_graph(
     graph.add_node("skills_flow", _wrap(build_skills_flow(), _SKILL_KEYS, blank=("nlp_results",)))
     graph.add_node("links_flow", _wrap(build_links_flow(), _LINK_KEYS, blank=("links",)))
     graph.add_node("people_flow", _wrap(build_people_flow(), _PEOPLE_KEYS, blank=()))
+    graph.add_node("advance", advance)
+    graph.add_node("compose", compose)
     graph.add_node("respond", respond)
     graph.add_conditional_edges(START, route_from_start, ["preprocess_hebrew", "supervisor"])
     graph.add_edge("preprocess_hebrew", "supervisor")
@@ -65,7 +68,13 @@ def build_graph(
     )
     graph.add_edge("clarify", "supervisor")
     for name in ("apply_flow", "skills_flow", "links_flow", "people_flow"):
-        graph.add_edge(name, "respond")
+        graph.add_edge(name, "advance")
+    graph.add_conditional_edges(
+        "advance",
+        route_after_advance,
+        ["apply_flow", "skills_flow", "links_flow", "people_flow", "compose"],
+    )
+    graph.add_edge("compose", "respond")
     graph.add_edge("respond", END)
     return graph.compile(checkpointer=checkpointer or InMemorySaver())
 
@@ -103,6 +112,9 @@ def _wrap(subgraph: CompiledStateGraph[Any, Any, Any, Any], keys: Iterable[str],
         for key in keys:
             if key in out and out[key] not in (None, ""):
                 projected[key] = out[key]
+        # ביטול בתוך המסלול חייב להגיע לניתוב, אחרת המסלול הבא יתחיל בכל זאת
+        if "chain_stop" in out:
+            projected["chain_stop"] = bool(out["chain_stop"])
         return projected
 
     return node

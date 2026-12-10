@@ -156,8 +156,7 @@ def test_a_long_board_is_cut_to_jobs_that_match_the_profile() -> None:
     from app.graph.subgraphs.apply_flow import collect_jobs
 
     openings = [
-        {"job_id": f"n{index}", "title": f"רופא {index}", "description": "פסיכיאטריה ומחלקה"}
-        for index in range(8)
+        {"job_id": f"n{index}", "title": f"רופא {index}", "description": "פסיכיאטריה ומחלקה"} for index in range(8)
     ]
     openings.append({"job_id": "be", "title": "Backend engineer", "description": "Python and FastAPI"})
     ports, _writers = deps_for(

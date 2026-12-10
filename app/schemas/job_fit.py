@@ -6,7 +6,8 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-FitStatus = Literal["met", "partial", "missing"]
+FitStatus = Literal["met", "partial", "missing", "unknown"]
+Importance = Literal["required", "advantage"]
 
 
 class RequirementFit(BaseModel):
@@ -14,6 +15,7 @@ class RequirementFit(BaseModel):
 
     requirement: str = Field(min_length=1)
     status: FitStatus
+    importance: Importance = "required"
     evidence_ids: list[str] = Field(default_factory=list)
 
     @field_validator("evidence_ids")
@@ -26,8 +28,11 @@ class RequirementFit(BaseModel):
     @model_validator(mode="after")
     def evidence_required(self) -> Self:
         """Refuse a covered requirement that cites nothing."""
-        # met ו-partial בלי ראיה הם טענה באוויר. missing בלי ראיה הוא המצב התקין.
-        if self.status in ("met", "partial") and not self.evidence_ids:
+        # met ו-partial בלי ראיה הם טענה באוויר. missing ו-unknown לא נושאים ציטוט.
+        if self.status in ("missing", "unknown"):
+            self.evidence_ids = []
+            return self
+        if not self.evidence_ids:
             raise ValueError("met/partial requires at least one evidence_id")
         return self
 

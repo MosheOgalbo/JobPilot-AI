@@ -96,7 +96,7 @@ class _Store:
 
 
 async def test_a_new_turn_loads_memory_and_saves_the_greeting() -> None:
-    """The greeting stays a clarification. The store still receives the turn."""
+    """A greeting is answered locally. The store still receives the turn."""
     ports, _writers = deps_for()
     ports.light = OfflineDemoModel()
     ports.main = OfflineDemoModel()
@@ -106,8 +106,9 @@ async def test_a_new_turn_loads_memory_and_saves_the_greeting() -> None:
     payload = service.chat_payload("שלום", "mem-1", "run", "he")
     assert "backend" in str(payload["session_summary"])
     events = [item async for item in service.stream(payload, "mem-1", lang="he", run_id="run")]
-    interrupt = next(item for item in events if item["event"] == "interrupt")
-    assert interrupt["data"]["type"] == "clarify"
+    done = next(item for item in events if item["event"] == "done")
+    assert "שלום" in done["data"]["answer"]
+    assert not any(item["event"] == "interrupt" for item in events)
     assert store.turns
     saved = store.turns[0]
     assert saved.user_text == "שלום"  # type: ignore[attr-defined]

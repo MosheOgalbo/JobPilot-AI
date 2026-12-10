@@ -6,8 +6,19 @@ from typing import Any
 
 from app.graph.state import JobPilotState
 from app.i18n.language import detect_language
+from app.schemas.intent import Intent
 
 _FLOWS = frozenset({"apply", "skills", "links", "people"})
+
+
+def build_plan(intent: Intent) -> list[str]:
+    """The primary flow, then one different follow-up. Never more than two."""
+    plan: list[str] = [intent.intent]
+    follow = intent.follow_up
+    # אותו מסלול פעמיים אינו בקשה שנייה
+    if follow and follow != intent.intent and follow in _FLOWS:
+        plan.append(follow)
+    return plan
 
 
 def route_by_intent(state: JobPilotState) -> str:
@@ -48,13 +59,25 @@ def route_after_select(state: JobPilotState) -> str:
 
 
 def route_after_escalate(state: JobPilotState) -> str:
-    """Cancel stops. Edit or an informed approval continues to the write card."""
+    """Cancel stops. A knowing acceptance is not an evidence pass, and it still continues."""
     if state.get("limit_hit"):
         return "end"
     report = state.get("critic_report") or {}
-    if report.get("passed"):
+    # passed הוא אימות ראיות. user_accepted הוא החלטה של המשתמש אחרי ההסלמה
+    if report.get("passed") or report.get("user_accepted"):
         return "approve_draft"
     return "end"
+
+
+def route_after_advance(state: JobPilotState) -> str:
+    """Run the next planned flow. A stop, a limit, or a finished plan goes to compose."""
+    if state.get("limit_hit") or state.get("chain_stop"):
+        return "compose"
+    plan = [name for name in (state.get("plan") or []) if name in _FLOWS]
+    step = int(state.get("plan_step") or 0)
+    if step < len(plan):
+        return f"{plan[step]}_flow"
+    return "compose"
 
 
 def route_entry(text: str) -> str:

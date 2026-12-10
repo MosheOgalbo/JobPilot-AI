@@ -14,6 +14,10 @@ class Intent(BaseModel):
 
     intent: IntentName = Field(description="apply, skills, links, or people.")
     confidence: float = Field(ge=0, le=1, description="1 is certain. Below 0.7 the graph asks a question.")
+    follow_up: IntentName | None = Field(
+        default=None,
+        description="A second intent when the user asked for two tasks. Null when there is only one.",
+    )
     company: str | None = None
     role: str | None = None
     location: str | None = None

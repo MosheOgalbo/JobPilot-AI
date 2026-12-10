@@ -4,7 +4,16 @@ from __future__ import annotations
 
 import pytest
 
-from app.graph.routing import route_after_critic, route_after_escalate, route_by_intent, route_entry
+from app.graph.routing import (
+    build_plan,
+    route_after_advance,
+    route_after_critic,
+    route_after_escalate,
+    route_by_intent,
+    route_entry,
+)
+from app.graph.scoring import fit_score
+from app.schemas.intent import Intent
 
 
 def test_low_confidence_and_a_missing_intent_clarify() -> None:
@@ -32,9 +41,36 @@ def test_critic_stops_after_two_rewrites() -> None:
 
 
 def test_escalate_cancel_does_not_continue_to_a_write() -> None:
-    """Only an edited or knowingly accepted draft continues."""
+    """Only an edited or knowingly accepted draft continues. Acceptance is not an evidence pass."""
     assert route_after_escalate({"critic_report": {"passed": False}}) == "end"
     assert route_after_escalate({"critic_report": {"passed": True}}) == "approve_draft"
+    assert route_after_escalate({"critic_report": {"passed": False, "user_accepted": True}}) == "approve_draft"
+
+
+def test_a_follow_up_is_a_second_flow_and_a_stop_ends_the_plan() -> None:
+    """Two tasks run in order. A cancel or a finished plan composes the reply."""
+    plan = build_plan(Intent(intent="apply", confidence=0.9, follow_up="skills"))
+    assert plan == ["apply", "skills"]
+    assert build_plan(Intent(intent="links", confidence=0.9, follow_up="links")) == ["links"]
+    assert route_after_advance({"plan": plan, "plan_step": 1}) == "skills_flow"
+    assert route_after_advance({"plan": plan, "plan_step": 2}) == "compose"
+    assert route_after_advance({"plan": plan, "plan_step": 1, "chain_stop": True}) == "compose"
+
+
+def test_fit_score_ignores_gaps_and_weights_a_required_match() -> None:
+    """The number comes from the statuses. unknown does not raise it."""
+    assert (
+        fit_score(
+            [
+                {"status": "met", "importance": "required"},
+                {"status": "met", "importance": "advantage"},
+                {"status": "partial", "importance": "required"},
+                {"status": "missing", "importance": "required"},
+                {"status": "unknown", "importance": "required"},
+            ]
+        )
+        == 4
+    )
 
 
 @pytest.mark.parametrize(

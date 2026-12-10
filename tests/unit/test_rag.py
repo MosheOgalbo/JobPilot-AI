@@ -143,11 +143,10 @@ def test_a_vector_mismatch_is_missing(tmp_path: Path, monkeypatch: pytest.Monkey
     class InvalidArgumentError(Exception):
         """Same name Chroma raises when the vector width does not match."""
 
-    class Broken:
-        def invoke(self, _query: str) -> list[object]:
-            raise InvalidArgumentError("dimension")
+    def _boom(_self: object, _text: str) -> list[float]:
+        raise InvalidArgumentError("dimension")
 
-    monkeypatch.setattr("langchain_chroma.Chroma.as_retriever", lambda self, **kwargs: Broken())
+    monkeypatch.setattr("app.llm.embeddings.OfflineHashEmbeddings.embed_query", _boom)
     found = search_evidence("pytest", settings)
     assert found.status == "missing"
     assert found.hits == []

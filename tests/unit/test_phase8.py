@@ -62,7 +62,18 @@ def test_offline_rules_classify_without_a_network() -> None:
         fallbacks=[],
     )
     assert intent.intent == "apply"
+    assert intent.follow_up is None
     assert intent.confidence >= 0.7
+    both = call_structured(
+        settings,
+        "light",
+        Intent,
+        [{"role": "user", "content": "Find a backend job and close the skill gap"}],
+        primary=OfflineDemoModel(),
+        fallbacks=[],
+    )
+    assert both.intent == "apply"
+    assert both.follow_up == "skills"
     echo = OfflineDemoModel().invoke("שלום")
     assert "not AI" in str(echo.content)
     report = CriticReport.model_validate(structured_demo(CriticReport, "FABRICATED claim"))

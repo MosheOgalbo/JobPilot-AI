@@ -17,6 +17,13 @@ class JobPilotState(TypedDict, total=False):
     messages: Annotated[list[AnyMessage], add_messages]
     language: str
     intent: dict[str, Any] | None
+    # עד שני מסלולים בתור הזה. plan_step הוא כמה מהם כבר הסתיימו
+    plan: list[str]
+    plan_step: int
+    # תשובות מאומתות לפי סדר המסלולים. הרשימה מוחלפת, לא מתווספת ברדוסר
+    flow_notes: list[str]
+    # ביטול או מקור ריק עוצרים את המסלול הבא באותו תור
+    chain_stop: bool
     profile_id: str
     # סיכום השיחה הזו. הצ'קפוינט שומר את ההודעות, והשדה הזה הוא התקציר למודל
     session_summary: str

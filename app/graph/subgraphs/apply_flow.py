@@ -13,6 +13,7 @@ from langgraph.types import interrupt
 from app.graph.nodes.approval import approved_write_call, build_preview, rejection_answer
 from app.graph.nodes.common import ask, deps, language_of, last_user_text
 from app.graph.routing import route_after_critic, route_after_escalate, route_after_select
+from app.graph.scoring import fit_score
 from app.graph.state import JobPilotState
 from app.guardrails.evidence_validator import experience_citations
 from app.guardrails.untrusted import wrap_untrusted
@@ -85,7 +86,12 @@ def collect_jobs(state: JobPilotState) -> dict[str, Any]:
         jobs.append({**item, "description": description})
     if not jobs:
         lang = language_of(state)
-        return {"jobs": [], "answer": t("status.no_jobs", lang), "completed": ["collect_jobs"]}
+        return {
+            "jobs": [],
+            "answer": t("status.no_jobs", lang),
+            "chain_stop": True,
+            "completed": ["collect_jobs"],
+        }
     # הרשימה המלאה כוללת מכרזים לא קשורים. משאירים קצרה לפי הבקשה והפרופיל
     return {"jobs": _shortlist(jobs, last_user_text(state)), "completed": ["collect_jobs"]}
 
@@ -126,7 +132,12 @@ def select_job(state: JobPilotState) -> dict[str, Any]:
     # הרשימה היא תצוגה. אין קריאה לכלי לפני ההמתנה
     choice = interrupt({"type": "select_job", "jobs": cards, "allowed_decisions": ["select", "cancel"]})
     if not isinstance(choice, dict) or choice.get("type") == "cancel" or not choice.get("job_id"):
-        return {"selected_job_id": "", "answer": t("status.cancelled", language_of(state)), "completed": ["select_job"]}
+        return {
+            "selected_job_id": "",
+            "answer": t("status.cancelled", language_of(state)),
+            "chain_stop": True,
+            "completed": ["select_job"],
+        }
     return {"selected_job_id": str(choice["job_id"]), "completed": ["select_job"]}
 
 
@@ -160,6 +171,8 @@ def critic(state: JobPilotState) -> dict[str, Any]:
     if value is None:
         return {**update, "completed": ["critic"]}
     report = value.model_dump()
+    # המודל לא מאשר במקום המשתמש. הדגל נדלק רק בצומת ההסלמה
+    report["user_accepted"] = False
     # הבדיקה בקוד לא סומכת על המודל: טענה בלי ראיה מהריצה הזו מפילה את הטיוטה
     gaps = _unsupported_claims(draft, allowed)
     if gaps:
@@ -187,12 +200,22 @@ def escalate(state: JobPilotState) -> dict[str, Any]:
             return {"answer": t("status.cancelled", language_of(state)), "completed": ["escalate"]}
         return {
             "draft": edited,
-            "critic_report": {"passed": True, "issues": ["edited by user"], "unsupported_claims": []},
+            "critic_report": {
+                "passed": False,
+                "user_accepted": True,
+                "issues": ["edited by user"],
+                "unsupported_claims": [],
+            },
             "completed": ["escalate"],
         }
     if decision.get("type") == "approve":
         return {
-            "critic_report": {"passed": True, "issues": ["approved knowingly"], "unsupported_claims": []},
+            "critic_report": {
+                "passed": False,
+                "user_accepted": True,
+                "issues": ["approved knowingly"],
+                "unsupported_claims": [],
+            },
             "completed": ["escalate"],
         }
     return {"answer": t("status.cancelled", language_of(state)), "completed": ["escalate"]}
@@ -319,15 +342,12 @@ def _job_query(job: dict[str, Any]) -> str:
 
 
 def _fit_rank(fit: dict[str, Any]) -> int:
-    """met counts more than partial. missing does not raise the score."""
-    score = 0
-    for item in fit.get("requirements") or []:
-        status = item.get("status")
-        if status == "met":
-            score += 2
-        elif status == "partial":
-            score += 1
-    return score
+    """The stored score, or the same formula when an older fit has none."""
+    stored = fit.get("score")
+    if isinstance(stored, int):
+        return stored
+    requirements = fit.get("requirements") or []
+    return fit_score([item for item in requirements if isinstance(item, dict)])
 
 
 def _card_score(card: dict[str, Any]) -> int:
@@ -352,10 +372,25 @@ def _fit_with_known_ids(fit: JobFit, allowed: set[str], job_id: str) -> dict[str
     for item in fit.requirements:
         ids = experience_citations(item.evidence_ids, allowed)
         status = item.status
-        if status in ("met", "partial") and not ids:
+        if status in ("missing", "unknown"):
+            ids = []
+        elif not ids:
             status = "missing"
-        requirements.append({"requirement": item.requirement, "status": status, "evidence_ids": ids})
-    return {"job_id": job_id or fit.job_id, "summary": fit.summary, "requirements": requirements}
+        requirements.append(
+            {
+                "requirement": item.requirement,
+                "status": status,
+                "importance": item.importance,
+                "evidence_ids": ids,
+            }
+        )
+    # הציון מחושב כאן. המודל לא מחזיר מספר
+    return {
+        "job_id": job_id or fit.job_id,
+        "summary": fit.summary,
+        "requirements": requirements,
+        "score": fit_score(requirements),
+    }
 
 
 def _draft_with_known_ids(draft: ApplicationDraft, allowed: set[str], job_id: str) -> dict[str, Any]:

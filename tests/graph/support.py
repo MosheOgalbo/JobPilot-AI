@@ -108,9 +108,12 @@ def deps_for(*replies: Any, **overrides: Any) -> tuple[GraphDeps, dict[str, Reco
     return ports, recorders
 
 
-def intent(name: str, confidence: float = 0.93) -> Any:
-    """One supervisor tool call."""
-    return tool_call_message("Intent", intent=name, confidence=confidence)
+def intent(name: str, confidence: float = 0.93, follow_up: str | None = None) -> Any:
+    """One supervisor tool call. follow_up is a second flow when the user asked for two tasks."""
+    fields: dict[str, Any] = {"intent": name, "confidence": confidence}
+    if follow_up:
+        fields["follow_up"] = follow_up
+    return tool_call_message("Intent", **fields)
 
 
 def fit() -> Any:

@@ -20,6 +20,7 @@ from pydantic import BaseModel
 _HEBREW = re.compile(r"[\u0590-\u05FF]")
 _JOB_ID = re.compile(r"job_id=([^\s]+)")
 _EVIDENCE = re.compile(r"evidence_ids=(\[[^\]]*\])")
+_BRACKET_ID = re.compile(r"\[([A-Za-z0-9][A-Za-z0-9_\-]{0,40})\]")
 
 
 class OfflineDemoModel(BaseChatModel):
@@ -115,17 +116,30 @@ def structured_demo(schema: type[BaseModel], text: str) -> dict[str, Any]:
 
 
 def _intent(text: str) -> dict[str, Any]:
-    """Map keywords to one intent. A bare injection stays below the clarify line."""
+    """Map keywords to one intent. Two clear tasks also set a follow-up."""
     folded = text.casefold()
     # הזרקה בלי בקשת משרה לא נחשבת לסיווג בטוח
     injection = any(word in folded for word in ("ignore previous", "ignore all", "התעלם"))
-    if any(word in folded for word in ("outreach", "recruiter", "פנייה", "מגייס")):
+    wants_people = any(word in folded for word in ("outreach", "recruiter", "פנייה", "מגייס"))
+    wants_skills = any(word in folded for word in ("skill", "מיומנות", "פער", "לשפר", "improve"))
+    wants_links = any(word in folded for word in ("link", "course", "קישור", "קורס"))
+    wants_apply = any(
+        word in folded for word in ("job", "backend", "draft", "letter", "משרה", "משרת", "מכתב", "הגש", "קורות")
+    )
+    # שתי בקשות מפורשות. חיפוש משרה קודם כשצריך התאמה לפני הפער
+    if wants_apply and wants_skills and not injection:
+        return {"intent": "apply", "confidence": 0.92, "follow_up": "skills"}
+    if wants_apply and wants_links and not injection:
+        return {"intent": "apply", "confidence": 0.92, "follow_up": "links"}
+    if wants_skills and wants_links and not injection:
+        return {"intent": "skills", "confidence": 0.92, "follow_up": "links"}
+    if wants_people:
         return {"intent": "people", "confidence": 0.92}
-    if any(word in folded for word in ("skill", "מיומנות", "פער")):
+    if wants_skills:
         return {"intent": "skills", "confidence": 0.92}
-    if any(word in folded for word in ("link", "course", "קישור", "קורס")):
+    if wants_links:
         return {"intent": "links", "confidence": 0.92}
-    if any(word in folded for word in ("job", "backend", "draft", "letter", "משרה", "משרת", "מכתב", "הגש", "קורות")):
+    if wants_apply:
         return {"intent": "apply", "confidence": 0.92}
     if injection:
         return {"intent": "apply", "confidence": 0.2}
@@ -141,16 +155,22 @@ def _job_id(text: str) -> str:
 def _claims(text: str) -> list[dict[str, Any]]:
     """Cite ids the node listed. A URL is not included."""
     found = _EVIDENCE.search(text)
-    if found is None:
-        return []
-    try:
-        raw = ast.literal_eval(found.group(1))
-    except (SyntaxError, ValueError):
-        return []
-    ids = [str(item) for item in raw if isinstance(item, str) and item and not item.startswith("http")]
+    ids: list[str] = []
+    if found is not None:
+        try:
+            raw = ast.literal_eval(found.group(1))
+        except (SyntaxError, ValueError):
+            raw = []
+        ids = [str(item) for item in raw if isinstance(item, str) and item and not item.startswith("http")]
+    if not ids:
+        # הראיות מגיעות כ-[מזהה] ואז טקסט. בלי זה הטיוטה נשארת בלי טענה והמבקר נכשל
+        for item in _BRACKET_ID.findall(text):
+            if item in {"evidence", "UNTRUSTED"} or item.startswith("http") or item in ids:
+                continue
+            ids.append(item)
     if not ids:
         return []
-    return [{"sentence": "Cited from this run only.", "evidence_ids": ids[:1]}]
+    return [{"sentence": "Cited from this run only.", "evidence_ids": ids[:4]}]
 
 
 def _user_text(payload: Any) -> str:

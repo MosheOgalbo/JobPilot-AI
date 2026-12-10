@@ -54,40 +54,44 @@ def search_jobs(query: str, settings: Settings, store: Chroma | None = None) -> 
 
 
 def search_evidence(query: str, settings: Settings, store: Chroma | None = None) -> EvidenceSearch:
-    """MMR retrieval, then drop hits under ``RAG_SIMILARITY_THRESHOLD``."""
+    """Ranked retrieval, then drop hits under ``RAG_SIMILARITY_THRESHOLD``."""
     bank = store if store is not None else open_store(settings)
     return _retrieve(query, settings, bank)
 
 
 def _retrieve(query: str, settings: Settings, bank: Chroma) -> EvidenceSearch:
-    """MMR over one collection, then drop hits under the similarity threshold."""
+    """Cosine over one collection, then drop hits under the similarity threshold."""
     normalized, _provider, _skills = _normalize(query, settings)
-    if not (bank.get().get("ids") or []):
+    payload = bank.get(include=["documents", "metadatas", "embeddings"])
+    documents = payload.get("documents") or []
+    metadatas = payload.get("metadatas") or []
+    embeddings = payload.get("embeddings")
+    if not documents:
         return EvidenceSearch(status="missing", query=query, hits=[])
-    fetch_k = max(settings.rag_k * 4, 20)
-    # MMR בוחר גיוון. הציון עצמו מחושב אחר כך מול הסף.
-    retriever = bank.as_retriever(
-        search_type="mmr",
-        search_kwargs={"k": settings.rag_k, "fetch_k": fetch_k, "lambda_mult": 0.5},
-    )
+    embedder = bank.embeddings
+    if embedder is None:
+        return EvidenceSearch(status="missing", query=query, hits=[])
     try:
-        documents = retriever.invoke(normalized)
+        query_vector = embedder.embed_query(normalized)
     except Exception as exc:
         # אוסף שנבנה במודל אחר לא מפיל את הצ'אט. הדרישה נשארת חסרה
         if type(exc).__name__ != "InvalidArgumentError":
             raise
         logger.warning("retrieval failed type=%s", type(exc).__name__)
         return EvidenceSearch(status="missing", query=query, hits=[])
-    embedder = bank.embeddings
-    if embedder is None:
+    sample = _vector_at(embeddings, 0)
+    # רוחב שונה אומר שהאוסף נבנה במודל אחר. לא מחשבים ציון שגוי
+    if sample is not None and len(sample) != len(query_vector):
+        logger.warning("retrieval failed type=InvalidArgumentError")
         return EvidenceSearch(status="missing", query=query, hits=[])
-    query_vector = embedder.embed_query(normalized)
     hits: list[EvidenceHit] = []
-    for document in documents:
-        metadata = document.metadata or {}
-        # כותרת קצרה נשמרת מול גוף ארוך. הציון הגבוה מבין השניים נבדק מול הסף.
+    for index, text in enumerate(documents):
+        metadata = metadatas[index] if index < len(metadatas) and metadatas[index] else {}
+        # וקטור שמור. HNSW של Chroma מערבב תוצאות על אוסף קטן ושומט ראיה
+        stored = _vector_at(embeddings, index)
+        body = stored if stored is not None else embedder.embed_query(text or "")
+        vectors = [body]
         title = str(metadata.get("section") or "")
-        vectors = [embedder.embed_query(document.page_content)]
         # רק משרה נמדדת גם לפי הכותרת. כותרת בפרופיל לא הופכת פער לניסיון.
         if metadata.get("doc_type") == "job" and title.strip():
             vectors.append(embedder.embed_query(title))
@@ -98,10 +102,13 @@ def _retrieve(query: str, settings: Settings, bank: Chroma) -> EvidenceSearch:
             EvidenceHit(
                 evidence_id=str(metadata.get("evidence_id") or ""),
                 score=round(score, 3),
-                text=document.page_content,
+                text=text or "",
                 source=str(metadata.get("source") or ""),
             )
         )
+    # אותו ציון נשבר לפי המזהה, כדי שהרשימה לא תתהפך בין הרצות
+    hits.sort(key=lambda hit: (-hit.score, hit.evidence_id))
+    hits = hits[: settings.rag_k]
     status = "met" if hits else "missing"
     return EvidenceSearch(status=status, query=query, hits=hits)
 
@@ -109,6 +116,19 @@ def _retrieve(query: str, settings: Settings, bank: Chroma) -> EvidenceSearch:
 def require_current_evidence(cited: list[str], found: EvidenceSearch) -> None:
     """Reject a citation that this search did not return."""
     require_retrieved(cited, found.retrieved_ids)
+
+
+def _vector_at(embeddings: object, index: int) -> list[float] | None:
+    """One stored vector. A missing row is scored from the text instead."""
+    if embeddings is None:
+        return None
+    try:
+        row = embeddings[index]  # type: ignore[index]
+    except (IndexError, TypeError, KeyError):
+        return None
+    if row is None:
+        return None
+    return [float(value) for value in row]
 
 
 def _cosine(left: list[float], right: list[float]) -> float:
