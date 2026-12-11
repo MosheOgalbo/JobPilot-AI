@@ -15,6 +15,7 @@ from app.graph.limits import limit_reason, limit_update
 from app.graph.state import JobPilotState
 from app.i18n.catalog import Lang
 from app.i18n.language import detect_language
+from app.llm.factory import is_light_agent
 from app.llm.provider import call_structured
 from app.prompts.loader import load_prompt
 
@@ -91,6 +92,24 @@ def ask(
     reason = limit_reason(state, settings, deps().clock)
     if reason:
         return None, limit_update(state, reason)
+    messages = model_messages(state, prompt_name, user_text)
+    try:
+        value = invoke_prepared(role, schema, messages)
+    except JobPilotError:
+        return None, limit_update(state, "provider")
+    calls = int(state.get("model_calls") or 0) + 1
+    spent = float(state.get("cost_usd") or 0) + deps().call_cost()
+    update: dict[str, Any] = {"model_calls": calls, "cost_usd": spent}
+    # אחרי החיוב בודקים אם הקריאה הזו עצמה חצתה תקרה. הקריאה הבאה תיעצר
+    projected = cast(JobPilotState, {**state, **update})
+    after = limit_reason(projected, settings, deps().clock)
+    if after == "cost":
+        update.update(limit_update(projected, "cost"))
+    return value, update
+
+
+def model_messages(state: JobPilotState, prompt_name: str, user_text: str) -> list[dict[str, str]]:
+    """The system prompt plus one user text. The text is recorded for the injection check."""
     # הטקסט נשמר לבדיקת הזרקה. הוא לא נכתב ללוג, והרשימה חסומה כדי שלא תצבור PII
     seen = deps().seen
     seen.append(user_text)
@@ -105,34 +124,27 @@ def ask(
     system = load_prompt(prompt_name, lang)
     if prompt_name == "supervisor":
         # הסף מגיע מההגדרות, לא מספר קשיח בתוך קובץ הפרומפט
+        settings = deps().settings
         system = f"{system}\nintent_confidence_threshold={settings.intent_confidence_threshold}\n"
     preface = memory_preface(summary, lines)
     if preface:
         system = f"{system}\n\n{preface}"
-    messages = [
+    return [
         {"role": "system", "content": system},
         {"role": "user", "content": user_text},
     ]
+
+
+def invoke_prepared(role: str, schema: type[BaseModel], messages: list[dict[str, str]]) -> BaseModel:
+    """One model call. The caller updates the counters after the threads join."""
     model = deps().model_for(role)
-    try:
-        value = call_structured(
-            settings,
-            "light" if role == "light" else "main",
-            schema,
-            messages,
-            primary=model,
-        )
-    except JobPilotError:
-        return None, limit_update(state, "provider")
-    calls = int(state.get("model_calls") or 0) + 1
-    spent = float(state.get("cost_usd") or 0) + deps().call_cost()
-    update: dict[str, Any] = {"model_calls": calls, "cost_usd": spent}
-    # אחרי החיוב בודקים אם הקריאה הזו עצמה חצתה תקרה. הקריאה הבאה תיעצר
-    projected = cast(JobPilotState, {**state, **update})
-    after = limit_reason(projected, settings, deps().clock)
-    if after == "cost":
-        update.update(limit_update(projected, "cost"))
-    return value, update
+    return call_structured(
+        deps().settings,
+        "light" if is_light_agent(role) else "main",
+        schema,
+        messages,
+        primary=model,
+    )
 
 
 def human(text: str) -> HumanMessage:

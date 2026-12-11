@@ -46,6 +46,26 @@ def limit_reason(state: JobPilotState, settings: Settings, clock: Clock = time.m
     return None
 
 
+def remaining_calls(
+    state: JobPilotState,
+    settings: Settings,
+    count: int,
+    cost_per_call: float,
+    clock: Clock = time.monotonic,
+) -> int:
+    """How many model calls can still start. A call already over the cap is not counted."""
+    room = 0
+    calls = int(state.get("model_calls") or 0)
+    spent = float(state.get("cost_usd") or 0)
+    # כל מועמד נבדק כאילו הקריאות הקודמות באותה קבוצה כבר נספרו
+    while room < count:
+        projected: JobPilotState = {**state, "model_calls": calls + room, "cost_usd": spent + room * cost_per_call}
+        if limit_reason(projected, settings, clock):
+            break
+        room += 1
+    return room
+
+
 def limit_update(state: JobPilotState, reason: str) -> dict[str, object]:
     """A translated stop, plus the steps that already finished."""
     lang = _lang(state)

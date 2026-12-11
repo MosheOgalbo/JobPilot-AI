@@ -61,17 +61,22 @@ def test_skills_plan_keeps_only_validated_links() -> None:
     assert [item["url"] for item in resources] == ["https://example.com/sql"]
     assert resources[0]["role"] == "learning"
     assert "does not prove the work was done" in done["answer"]
+    assert "https://example.com/sql" in done["answer"]
     assert "Kubernetes" in ports.seen[-1]
     assert web_calls == ["Kubernetes"]
 
 
-def test_evidence_hit_does_not_search_the_web() -> None:
-    """A bank hit is the answer. The web search port is not called."""
+def test_a_bank_url_is_kept_and_the_web_is_still_searched() -> None:
+    """A URL inside the bank stays. The web search still runs, so a job link is not replaced by the CV."""
     calls: list[str] = []
 
     def web(query: str) -> dict[str, object]:
         calls.append(query)
-        return {"provider": "should-not-run", "results": [], "notice": ""}
+        return {
+            "provider": "fixture",
+            "notice": "",
+            "results": [{"title": "course", "url": "https://example.com/course"}],
+        }
 
     ports, _writers = deps_for(
         intent("links", 0.95),
@@ -85,10 +90,12 @@ def test_evidence_hit_does_not_search_the_web() -> None:
         web_search=web,
     )
     done = run(ports, "FastAPI docs", thread_id="links-bank")[0]
-    assert calls == []
-    assert done["links"][0]["source"] == "evidence"
-    assert done["links"][0]["url"] == "https://fastapi.tiangolo.com"
-    assert "evidence bank" in done["answer"]
+    assert calls == ["FastAPI docs"]
+    assert [item["url"] for item in done["links"]] == [
+        "https://fastapi.tiangolo.com",
+        "https://example.com/course",
+    ]
+    assert "https://example.com/course" in done["answer"]
 
 
 def test_links_drop_failures_and_a_down_search_is_partial() -> None:
@@ -112,6 +119,7 @@ def test_links_drop_failures_and_a_down_search_is_partial() -> None:
     kept = run(ports, "FastAPI docs", thread_id="links-1")[0]
     assert [item["url"] for item in kept["links"]] == ["https://example.com/ok"]
     assert kept["links"][0]["source"] == "fixture"
+    assert "https://example.com/ok" in kept["answer"]
 
     empty, _writers = deps_for(intent("links", 0.91), search_evidence=lambda _query: [])
     missed = run(empty, "FastAPI docs", thread_id="links-2")[0]

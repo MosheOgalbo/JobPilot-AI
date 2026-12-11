@@ -9,6 +9,7 @@ from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
 
+from app.llm.factory import is_light_agent
 from app.llm.pricing import estimate_cost_usd
 from app.mcp.approval_token import ApprovalStore, MemoryApprovalStore
 from app.settings import Settings
@@ -35,6 +36,7 @@ class GraphDeps:
     settings: Settings
     light: BaseChatModel | None = None
     main: BaseChatModel | None = None
+    agents: dict[str, BaseChatModel] = field(default_factory=dict)
     list_jobs: ReadJobs = field(default_factory=lambda: lambda: [])
     search_evidence: ReadEvidence = field(default_factory=lambda: lambda _query: [])
     web_search: ReadSearch = field(
@@ -48,9 +50,13 @@ class GraphDeps:
     cost_per_call: float | None = None
     seen: list[str] = field(default_factory=list)
 
-    def model_for(self, role: str) -> BaseChatModel | None:
-        """Light for the supervisor and the critic. Main for the other planners."""
-        if role == "light":
+    def model_for(self, agent: str) -> BaseChatModel | None:
+        """The agent's own model, or the injected light/main stand-in in tests."""
+        # טבלה חיה קודמת. בדיקה בלי טבלה נופלת למודל המוזרק
+        chosen = self.agents.get(agent)
+        if chosen is not None:
+            return chosen
+        if is_light_agent(agent):
             return self.light if self.light is not None else self.main
         return self.main if self.main is not None else self.light
 

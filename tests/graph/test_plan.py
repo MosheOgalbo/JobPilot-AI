@@ -33,7 +33,7 @@ def test_follow_up_runs_only_after_the_first_flow_finishes() -> None:
         {"type": "approve"},
     )
     assert "Draft created for Northwind" in done["answer"]
-    assert "evidence bank" in done["answer"]
+    assert "Search did not return links" in done["answer"]
     assert len(writers["gmail_create_draft"].calls) == 1
 
 

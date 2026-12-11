@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import logging
 import math
+import threading
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 from langchain_chroma import Chroma
 
@@ -15,6 +18,10 @@ from app.rag.store import JOBS_COLLECTION, open_store
 from app.settings import Settings
 
 logger = logging.getLogger("jobpilot.rag")
+# וקטורי הפרופיל נטענים פעם אחת לכל גרסה של קובץ ה-Chroma
+_LOCK = threading.Lock()
+_ROWS: dict[tuple[object, ...], tuple[Any, Any, Any]] = {}
+_QUERY_VECTORS: dict[tuple[object, ...], list[float]] = {}
 
 
 @dataclass(frozen=True)
@@ -62,17 +69,14 @@ def search_evidence(query: str, settings: Settings, store: Chroma | None = None)
 def _retrieve(query: str, settings: Settings, bank: Chroma) -> EvidenceSearch:
     """Cosine over one collection, then drop hits under the similarity threshold."""
     normalized, _provider, _skills = _normalize(query, settings)
-    payload = bank.get(include=["documents", "metadatas", "embeddings"])
-    documents = payload.get("documents") or []
-    metadatas = payload.get("metadatas") or []
-    embeddings = payload.get("embeddings")
+    documents, metadatas, embeddings = _cached_rows(settings, bank)
     if not documents:
         return EvidenceSearch(status="missing", query=query, hits=[])
     embedder = bank.embeddings
     if embedder is None:
         return EvidenceSearch(status="missing", query=query, hits=[])
     try:
-        query_vector = embedder.embed_query(normalized)
+        query_vector = _cached_query(settings, bank, embedder, normalized)
     except Exception as exc:
         # אוסף שנבנה במודל אחר לא מפיל את הצ'אט. הדרישה נשארת חסרה
         if type(exc).__name__ != "InvalidArgumentError":
@@ -116,6 +120,62 @@ def _retrieve(query: str, settings: Settings, bank: Chroma) -> EvidenceSearch:
 def require_current_evidence(cited: list[str], found: EvidenceSearch) -> None:
     """Reject a citation that this search did not return."""
     require_retrieved(cited, found.retrieved_ids)
+
+
+def _cached_rows(settings: Settings, bank: object) -> tuple[Any, Any, Any]:
+    """Profile rows for this database version. A new write changes the file stamp."""
+    key = _bank_key(settings, bank)
+    with _LOCK:
+        found = _ROWS.get(key)
+    if found is not None:
+        return found
+    payload = bank.get(include=["documents", "metadatas", "embeddings"])  # type: ignore[attr-defined]
+    rows = (
+        list(payload.get("documents") or []),
+        list(payload.get("metadatas") or []),
+        payload.get("embeddings"),
+    )
+    with _LOCK:
+        _ROWS[key] = rows
+        # חותמת ישנה של אותו אוסף לא נשארת בזיכרון
+        for item in list(_ROWS):
+            if item[:2] == key[:2] and item != key:
+                _ROWS.pop(item, None)
+        for item in list(_QUERY_VECTORS):
+            if item[:2] == key[:2] and item[2] != key[2]:
+                _QUERY_VECTORS.pop(item, None)
+    return rows
+
+
+def _cached_query(settings: Settings, bank: object, embedder: object, text: str) -> list[float]:
+    """One embedding per profile version and query text."""
+    key = (*_bank_key(settings, bank), text)
+    with _LOCK:
+        found = _QUERY_VECTORS.get(key)
+    if found is not None:
+        return found
+    vector = [float(value) for value in embedder.embed_query(text)]  # type: ignore[attr-defined]
+    with _LOCK:
+        if len(_QUERY_VECTORS) > 64:
+            _QUERY_VECTORS.clear()
+        _QUERY_VECTORS[key] = vector
+    return vector
+
+
+def _bank_key(settings: Settings, bank: object) -> tuple[object, ...]:
+    """Directory, collection, and the sqlite stamp. A missing file is one shared empty stamp."""
+    directory = Path(settings.chroma_persist_dir)
+    database = directory / "chroma.sqlite3"
+    if database.exists():
+        stat = database.stat()
+        stamp: tuple[int, int] = (stat.st_mtime_ns, stat.st_size)
+    else:
+        stamp = (0, 0)
+    collection = getattr(getattr(bank, "_collection", None), "name", "") or ""
+    # בנק מזויף בלי שם אוסף לא חולק מטמון עם בנק אחר
+    if not collection:
+        return (str(directory), id(bank), stamp)
+    return (str(directory), str(collection), stamp)
 
 
 def _vector_at(embeddings: object, index: int) -> list[float] | None:

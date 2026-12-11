@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -164,6 +165,57 @@ def test_failed_links_are_dropped() -> None:
 
     checked = validate_links(["https://example.invalid/ok", "https://example.invalid/missing"], opener=opener)
     assert checked == {"ok": ["https://example.invalid/ok"], "dropped": ["https://example.invalid/missing"]}
+
+
+def test_link_check_sends_a_browser_user_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bare Python client is rejected by many sites. The check names a browser."""
+    seen: dict[str, str] = {}
+
+    class _Response:
+        status = 200
+
+        def __enter__(self) -> _Response:
+            return self
+
+        def __exit__(self, *_args: object) -> bool:
+            return False
+
+    def fake_open(request: urllib.request.Request, timeout: float = 0) -> _Response:
+        del timeout
+        seen["ua"] = request.get_header("User-agent") or ""
+        return _Response()
+
+    monkeypatch.setattr("app.tools.links.urllib.request.urlopen", fake_open)
+    checked = validate_links(["https://example.com/docs"])
+    assert checked["ok"] == ["https://example.com/docs"]
+    assert seen["ua"]
+    assert "Python-urllib" not in seen["ua"]
+
+
+def test_a_hebrew_url_is_encoded_before_the_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Hebrew path is percent-encoded. The original URL stays in the kept list."""
+    seen: dict[str, str] = {}
+
+    class _Response:
+        status = 200
+
+        def __enter__(self) -> _Response:
+            return self
+
+        def __exit__(self, *_args: object) -> bool:
+            return False
+
+    def fake_open(request: urllib.request.Request, timeout: float = 0) -> _Response:
+        del timeout
+        seen["url"] = request.full_url
+        return _Response()
+
+    monkeypatch.setattr("app.tools.links.urllib.request.urlopen", fake_open)
+    url = "https://example.com/למידה"
+    checked = validate_links([url])
+    assert checked == {"ok": [url], "dropped": []}
+    assert seen["url"].isascii()
+    assert "למידה" not in seen["url"]
 
 
 def test_gmail_api_without_credentials_says_the_file_is_local(tmp_path: Path) -> None:

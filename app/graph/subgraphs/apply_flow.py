@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, cast
 
 from langchain_core.runnables import RunnableConfig
@@ -10,8 +11,10 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import interrupt
 
+from app.errors import JobPilotError
+from app.graph.limits import limit_reason, limit_update, remaining_calls
 from app.graph.nodes.approval import approved_write_call, build_preview, rejection_answer
-from app.graph.nodes.common import ask, deps, language_of, last_user_text
+from app.graph.nodes.common import ask, deps, invoke_prepared, language_of, last_user_text, model_messages
 from app.graph.routing import route_after_critic, route_after_escalate, route_after_select
 from app.graph.scoring import fit_score
 from app.graph.state import JobPilotState
@@ -53,6 +56,11 @@ def build_apply_flow() -> CompiledStateGraph[Any, Any, Any, Any]:
 
 
 _SHORTLIST = 6
+_FIT_WORKERS = 4
+# מודל עם איטרטור תשובות אחד נשאר סדרתי, אחרת סדר הראיות בבדיקה מתהפך
+_SEQUENTIAL_MODELS = frozenset(
+    {"ScriptedChatModel", "FailingChatModel", "OfflineDemoModel", "GenericFakeChatModel"}
+)
 _WORD = re.compile(r"[A-Za-z\u0590-\u05FF0-9]{3,}")
 _STOP = frozenset(
     {
@@ -92,8 +100,16 @@ def collect_jobs(state: JobPilotState) -> dict[str, Any]:
             "chain_stop": True,
             "completed": ["collect_jobs"],
         }
-    # הרשימה המלאה כוללת מכרזים לא קשורים. משאירים קצרה לפי הבקשה והפרופיל
-    return {"jobs": _shortlist(jobs, last_user_text(state)), "completed": ["collect_jobs"]}
+    # משרה בלי מילה משותפת לא נשלחת למודל, גם כשהרשימה קצרה משישה
+    picked = _shortlist(jobs, last_user_text(state))
+    if not picked:
+        return {
+            "jobs": [],
+            "answer": t("status.no_match", language_of(state)),
+            "chain_stop": True,
+            "completed": ["collect_jobs"],
+        }
+    return {"jobs": picked, "completed": ["collect_jobs"]}
 
 
 def fit_analyst(state: JobPilotState) -> dict[str, Any]:
@@ -101,12 +117,28 @@ def fit_analyst(state: JobPilotState) -> dict[str, Any]:
     if state.get("limit_hit") or not state.get("jobs"):
         return {}
     running = cast(JobPilotState, dict(state))
+    known = {
+        str(item.get("job_id") or "")
+        for item in state.get("job_fits") or []
+        if str(item.get("job_id") or "")
+    }
+    pending = [
+        job
+        for job in state.get("jobs") or []
+        if str(job.get("job_id") or "") not in known
+    ]
+    if not pending:
+        return {"job_fits": [], "completed": ["fit_analyst"]}
+    model = deps().model_for("fit_analyst")
+    # מודל אמיתי רץ במקביל. כפיל בדיקה נשאר לפי סדר הרשימה
+    if _parallel_model(model) and len(pending) > 1:
+        return _fit_parallel(state, pending)
     fits: list[dict[str, Any]] = []
     update: dict[str, Any] = {}
-    for job in state.get("jobs") or []:
-        # כל משרה נשאלת בנפרד, עם הראיות שלה, כדי שהדירוג לא יישען על המשרה הראשונה
+    for job in pending:
+        # כל משרה חדשה נשאלת בנפרד, עם הראיות שלה, כדי שהדירוג לא יישען על המשרה הראשונה
         allowed, user = _job_prompt(job, "")
-        value, update = ask(running, "main", JobFit, "fit_analyst", user)
+        value, update = ask(running, "fit_analyst", JobFit, "fit_analyst", user)
         running = cast(JobPilotState, {**running, **update})
         if isinstance(value, JobFit):
             fits.append(_fit_with_known_ids(value, allowed, str(job.get("job_id") or "")))
@@ -123,6 +155,7 @@ def select_job(state: JobPilotState) -> dict[str, Any]:
             "job_id": item.get("job_id"),
             "title": item.get("title"),
             "company": item.get("company"),
+            "url": item.get("url") or "",
             "score": _fit_rank_for(state, str(item.get("job_id") or "")),
         }
         for item in state.get("jobs") or []
@@ -152,7 +185,7 @@ def writer(state: JobPilotState) -> dict[str, Any]:
     job = _selected(state)
     issues = ", ".join(str(item) for item in report.get("issues") or [])
     allowed, user = _job_prompt(job, f"issues={issues}")
-    value, update = ask(state, "main", ApplicationDraft, "writer", user)
+    value, update = ask(state, "writer", ApplicationDraft, "writer", user)
     if not isinstance(value, ApplicationDraft):
         return {**update, "rewrite_count": count, "completed": ["writer"]}
     draft = _draft_with_known_ids(value, allowed, str(job.get("job_id") or ""))
@@ -167,7 +200,7 @@ def critic(state: JobPilotState) -> dict[str, Any]:
     job = _selected(state)
     allowed, evidence = _job_prompt(job, "")
     user = f"subject={draft.get('subject')}\nbody={draft.get('body')}\nclaims={draft.get('claims')}\n{evidence}"
-    value, update = ask(state, "light", CriticReport, "critic", user)
+    value, update = ask(state, "critic", CriticReport, "critic", user)
     if value is None:
         return {**update, "completed": ["critic"]}
     report = value.model_dump()
@@ -306,26 +339,121 @@ def _job_prompt(job: dict[str, Any], extra: str) -> tuple[set[str], str]:
 
 
 def _shortlist(jobs: list[dict[str, Any]], request: str) -> list[dict[str, Any]]:
-    """Keep a handful of openings that share words with the request or the profile."""
-    if len(jobs) <= _SHORTLIST:
-        return jobs
-    # חיפוש ראיות אחד, בלי מודל. כישלון משאיר את הדירוג על מילות הבקשה
-    profile = ""
-    try:
-        hits = deps().search_evidence(request or "skills experience")
-    except Exception:
-        hits = []
-    for hit in hits:
-        profile = f"{profile} {hit.get('text') or ''}"
+    """Keep openings that share words with the request or the profile, at most six."""
+    profile = _profile_text(request)
     wanted = _tokens(request) | _tokens(profile)
-    ranked: list[tuple[int, int, dict[str, Any]]] = []
+    # בלי מילת חיפוש אין מה לסנן. נשארת תקרה, לא כל הלוח
+    if not wanted:
+        return jobs[:_SHORTLIST]
+    matched: list[tuple[int, int, dict[str, Any]]] = []
     for index, job in enumerate(jobs):
         title = _tokens(str(job.get("title") or ""))
         body = _tokens(str(job.get("description") or ""))
         score = 3 * len(wanted & title) + len(wanted & body)
-        ranked.append((score, -index, job))
-    ranked.sort(reverse=True)
-    return [job for _score, _index, job in ranked[:_SHORTLIST]]
+        if score > 0:
+            matched.append((score, index, job))
+    if len(matched) <= _SHORTLIST:
+        # הסדר המקורי נשמר, כדי שתשובות מודל סדרתי יישארו על המשרה הנכונה
+        matched.sort(key=lambda item: item[1])
+        return [job for _score, _index, job in matched]
+    matched.sort(key=lambda item: (item[0], -item[1]), reverse=True)
+    return [job for _score, _index, job in matched[:_SHORTLIST]]
+
+
+def _profile_text(request: str) -> str:
+    """Profile words for filtering. The same port and request reuse the last text."""
+    port = deps().search_evidence
+    key = (id(port), request)
+    cached = _PROFILE_TEXT.get(key)
+    if cached is not None:
+        return cached
+    # חיפוש ראיות אחד, בלי מודל. כישלון משאיר את הסינון על מילות הבקשה
+    try:
+        hits = port(request or "skills experience")
+    except Exception:
+        hits = []
+    text = " ".join(str(hit.get("text") or "") for hit in hits if isinstance(hit, dict))
+    if len(_PROFILE_TEXT) > 32:
+        _PROFILE_TEXT.clear()
+    _PROFILE_TEXT[key] = text
+    return text
+
+
+_PROFILE_TEXT: dict[tuple[int, str], str] = {}
+
+
+def _parallel_model(model: object) -> bool:
+    """True when each call can run together. A scripted reply list cannot."""
+    return model is not None and type(model).__name__ not in _SEQUENTIAL_MODELS
+
+
+def _fit_parallel(state: JobPilotState, pending: list[dict[str, Any]]) -> dict[str, Any]:
+    """Score several openings at once, then write one counter update."""
+    settings = deps().settings
+    room = remaining_calls(state, settings, len(pending), deps().call_cost(), deps().clock)
+    if room <= 0:
+        reason = limit_reason(state, settings, deps().clock) or "model_calls"
+        return {**limit_update(state, reason), "job_fits": [], "completed": ["fit_analyst"]}
+    batch = pending[:room]
+    prepared: list[tuple[dict[str, Any], set[str], list[dict[str, str]]]] = []
+    for job in batch:
+        allowed, user = _job_prompt(job, "")
+        prepared.append((job, allowed, model_messages(state, "fit_analyst", user)))
+
+    def run(item: tuple[dict[str, Any], set[str], list[dict[str, str]]]) -> JobFit | JobPilotError:
+        _job, _allowed, messages = item
+        try:
+            value = invoke_prepared("fit_analyst", JobFit, messages)
+        except JobPilotError as exc:
+            return exc
+        if isinstance(value, JobFit):
+            return value
+        return JobPilotError("fit_analyst")
+
+    # map שומר את סדר הקלט גם כשהמשרה הראשונה חוזרת אחרונה
+    values = _map_ordered(prepared, run, min(_FIT_WORKERS, len(prepared)))
+    fits: list[dict[str, Any]] = []
+    failed = False
+    for (job, allowed, _messages), value in zip(prepared, values, strict=True):
+        if isinstance(value, JobPilotError):
+            failed = True
+            continue
+        fits.append(_fit_with_known_ids(value, allowed, str(job.get("job_id") or "")))
+    calls = int(state.get("model_calls") or 0) + len(prepared)
+    spent = float(state.get("cost_usd") or 0) + len(prepared) * deps().call_cost()
+    update: dict[str, Any] = {"model_calls": calls, "cost_usd": spent}
+    projected = cast(JobPilotState, {**state, **update})
+    stop = _parallel_stop(projected, settings, failed=failed, truncated=room < len(pending))
+    if stop:
+        update.update(limit_update(projected, stop))
+    fits.sort(key=_fit_rank, reverse=True)
+    return {**update, "job_fits": fits, "completed": ["fit_analyst"]}
+
+
+def _parallel_stop(
+    projected: JobPilotState,
+    settings: Any,
+    *,
+    failed: bool,
+    truncated: bool,
+) -> str | None:
+    """Provider failure, a cut batch, or a cost cap. A full batch at the call cap still continues."""
+    if failed:
+        return "provider"
+    after = limit_reason(projected, settings, deps().clock)
+    if truncated:
+        return after or "model_calls"
+    if after == "cost":
+        return "cost"
+    return None
+
+
+def _map_ordered(items: list[Any], fn: Any, workers: int) -> list[Any]:
+    """Run fn across items and return results in input order."""
+    if workers <= 1 or len(items) <= 1:
+        return [fn(item) for item in items]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(fn, items))
 
 
 def _tokens(text: str) -> set[str]:

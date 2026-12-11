@@ -75,3 +75,13 @@ def is_attachment_only(text: str) -> bool:
     hebrew = folded.startswith("צירפתי את המסמך ") and folded.endswith("הוא בבנק הראיות.")
     english = folded.startswith("I attached ") and folded.endswith("It is in the evidence bank.")
     return hebrew or english
+
+
+def attachment_name(text: str) -> str:
+    """The file name inside a saved-file note. Empty when the note is not one."""
+    folded = _SPACE.sub(" ", text).strip()
+    if folded.startswith("צירפתי את המסמך ") and folded.endswith(". הוא בבנק הראיות."):
+        return folded.removeprefix("צירפתי את המסמך ").removesuffix(". הוא בבנק הראיות.").strip()
+    if folded.startswith("I attached ") and folded.endswith(". It is in the evidence bank."):
+        return folded.removeprefix("I attached ").removesuffix(". It is in the evidence bank.").strip()
+    return ""

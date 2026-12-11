@@ -32,7 +32,7 @@ def skill_planner(state: JobPilotState) -> dict[str, Any]:
     known = {entity.lemma for entity in profile.entities}
     missing = _missing_lemmas(state, known)
     user = f"known_lemmas={sorted(known)}\nmissing_lemmas={missing}\nfits={state.get('job_fits') or []}"
-    value, update = ask(state, "main", SkillGapPlan, "skill_planner", user)
+    value, update = ask(state, "skills_planner", SkillGapPlan, "skill_planner", user)
     if value is None or not isinstance(value, SkillGapPlan):
         return {**update, "nlp_results": [profile.model_dump()], "completed": ["skill_planner"]}
     plan = _bank_then_web(value)
@@ -46,9 +46,18 @@ def skill_planner(state: JobPilotState) -> dict[str, Any]:
     if plan.est_hours <= 0:
         return {**update, "answer": t("status.needs_evidence", language_of(state)), "completed": ["skill_planner"]}
     lang = language_of(state)
-    answer = t("summary.gaps", lang, count=len(plan.gaps), hours=plan.est_hours)
-    if any(gap.resources for gap in plan.gaps):
-        answer = f"{answer} {t('status.learning_only', lang)}"
+    lines = [t("summary.gaps", lang, count=len(plan.gaps), hours=plan.est_hours)]
+    resources = [resource for gap in plan.gaps for resource in gap.resources]
+    if resources:
+        lines.append(t("status.learning_only", lang))
+    for resource in resources:
+        # כותרת מהמודל או מהרשת. הכתובת עצמה מוצגת מתחתיה
+        title = " ".join(resource.title.split()).replace("{", "(").replace("}", ")")
+        if title and title != resource.url:
+            lines.append(t("status.link_line", lang, title=title, url=resource.url))
+        else:
+            lines.append(resource.url)
+    answer = "\n".join(lines)
     return {
         **update,
         "skill_plan": plan.model_dump(),

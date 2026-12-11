@@ -195,20 +195,25 @@ def upsert_fact(conn: Connection, fact: MemoryFact) -> None:
     )
 
 
-def list_facts(conn: Connection, profile_id: str, limit: int = 12) -> list[str]:
-    """Recent facts for one user, oldest key order after the newest updates."""
+def list_facts(conn: Connection, profile_id: str, limit: int = 12, thread_id: str = "") -> list[str]:
+    """Recent facts. A thread id keeps this session and leaves other chats out."""
+    params: dict[str, object] = {"profile_id": profile_id, "limit": limit}
+    where = "WHERE profile_id = :profile_id"
+    if thread_id:
+        where = f"{where} AND thread_id = :thread_id"
+        params["thread_id"] = thread_id
     rows = (
         conn.execute(
             text(
-                """
+                f"""
                 SELECT kind, memory_key, content
                 FROM user_memory
-                WHERE profile_id = :profile_id
+                {where}
                 ORDER BY updated_at DESC
                 LIMIT :limit
                 """
             ),
-            {"profile_id": profile_id, "limit": limit},
+            params,
         )
         .mappings()
         .all()
@@ -245,12 +250,12 @@ class PostgresMemory:
         self._ready = False
 
     def recall(self, thread_id: str, profile_id: str) -> Recalled:
-        """Session text for this thread, and facts for this user."""
+        """This thread's summary and facts. An empty thread id is the profile list."""
         try:
             self._ensure()
             with connection(self._url) as conn:
                 summary = load_session(conn, thread_id)
-                lines = list_facts(conn, profile_id)
+                lines = list_facts(conn, profile_id, thread_id=thread_id)
         except Exception as exc:
             logger.warning("memory read failed type=%s", type(exc).__name__)
             return Recalled()

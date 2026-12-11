@@ -29,7 +29,7 @@ def draft_outreach(state: JobPilotState) -> dict[str, Any]:
     """The model must name a source. The channel is email and approval stays on."""
     if state.get("limit_hit"):
         return {}
-    value, update = ask(state, "main", OutreachDraft, "networking", last_user_text(state))
+    value, update = ask(state, "outreach_writer", OutreachDraft, "networking", last_user_text(state))
     if value is None or not isinstance(value, OutreachDraft) or not value.source:
         return {**update, "completed": ["draft_outreach"]}
     payload = value.model_dump()

@@ -187,6 +187,23 @@ export function ChatApp() {
     await run(() => postChat(userId(), apiKey, lang, current ? { message, thread_id: current } : { message }, apply));
   }
 
+  async function wipeStored() {
+    const ok = await wipeProfile(userId(), apiKey);
+    if (!ok) {
+      setNotice(t("error.internal"));
+      return;
+    }
+    setMemory([]);
+    setAudit([]);
+    setUsage({ cost_usd: 0, model_calls: 0, run_count: 0 });
+    setThreadId(null);
+    localStorage.removeItem("jobpilot-thread");
+    setEntries([]);
+    setPending(null);
+    pendingRef.current = null;
+    threadRef.current = null;
+  }
+
   async function pump() {
     const held = pendingRef.current;
     if (waitingRef.current || (held && held.type !== "clarify")) return;
@@ -232,8 +249,11 @@ export function ChatApp() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-paper text-ink">
-      <header className="sticky top-0 z-10 flex items-center justify-between gap-4 bg-accent px-4 py-4 text-paper">
-        <h1 className="text-balance text-xl font-semibold">{t("ui.title")}</h1>
+      <header className="sticky top-0 z-10 flex items-center justify-between gap-4 bg-accent px-4 py-3 text-paper">
+        <div className="min-w-0">
+          <h1 className="text-balance text-lg font-semibold leading-6">{t("ui.title")}</h1>
+          <p className="truncate text-sm text-paper/80">{t("ui.subtitle")}</p>
+        </div>
         <div className="flex flex-wrap items-center justify-end gap-3">
           {keyRequired ? (
             <input
@@ -281,15 +301,28 @@ export function ChatApp() {
           </Button>
         </div>
       </header>
-      <main className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col px-4">
-        <MessageLog entries={entries} empty={t("ui.empty")} assistantLabel={t("ui.assistant")} />
-        <div className="flex shrink-0 flex-col bg-paper">
+      <main className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 gap-4 px-4">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <MessageLog
+            entries={entries}
+            empty={t("ui.empty")}
+            assistantLabel={t("ui.assistant")}
+            suggestions={
+              pending
+                ? []
+                : [t("ui.suggest_apply"), t("ui.suggest_skills"), t("ui.suggest_links"), t("ui.suggest_people")]
+            }
+            onSuggest={setDraft}
+          />
           {pending ? (
-            <div className="max-h-[40vh] overflow-y-auto py-3">
+            <div className="pb-3">
               <DecisionCard pending={pending} catalog={catalog} busy={waiting} onDecide={(decision) => void decide(decision)} />
             </div>
           ) : null}
-          <form className="flex flex-col gap-2 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]" onSubmit={(event) => void sendMessage(event)}>
+        </div>
+        <div className="flex shrink-0 flex-col bg-paper">
+          <form className="flex flex-col gap-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]" onSubmit={(event) => void sendMessage(event)}>
           {notice ? (
             <p className="text-pretty text-sm text-ink" role="alert">
               {notice}
@@ -302,10 +335,10 @@ export function ChatApp() {
             </p>
           ) : null}
           {queuedNote ? <p className="text-pretty text-sm text-muted">{queuedNote}</p> : null}
-          <div className="flex items-end gap-3">
+          <div className="flex items-end gap-2 rounded-2xl border border-ink/10 bg-white p-2 shadow-sm">
             <textarea
-              className="min-h-24 min-w-0 flex-1 rounded-md border border-ink/15 bg-white px-3 py-2"
-              rows={3}
+              className="max-h-28 min-h-11 min-w-0 flex-1 resize-none bg-transparent px-2 py-2 outline-none"
+              rows={1}
               required={!attachment}
               maxLength={4000}
               dir="auto"
@@ -314,12 +347,12 @@ export function ChatApp() {
               aria-label={t("ui.placeholder")}
               onChange={(event) => setDraft(event.target.value)}
             />
-            <Button type="submit" disabled={!draft.trim() && !attachment}>
+            <Button type="submit" className="shrink-0 rounded-xl" disabled={!draft.trim() && !attachment}>
               {t("ui.send")}
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex min-h-11 w-fit cursor-pointer items-center rounded-md border border-ink/15 bg-paper px-4 py-2 text-sm font-semibold">
+            <label className="inline-flex min-h-11 w-fit cursor-pointer items-center rounded-full border border-ink/15 bg-white px-4 py-2 text-sm font-semibold">
               {t("ui.attach")}
               <input
                 className="sr-only"
@@ -341,32 +374,27 @@ export function ChatApp() {
             ) : null}
           </div>
           </form>
-          <details className="max-h-36 overflow-y-auto">
+          <details className="max-h-36 overflow-y-auto lg:hidden">
           <summary className="cursor-pointer font-semibold">{t("ui.details")}</summary>
           <AccountPanel
             catalog={catalog}
             memory={memory}
             usage={usage}
             audit={audit}
-            onWipe={() => {
-              void (async () => {
-                const ok = await wipeProfile(userId(), apiKey);
-                if (!ok) {
-                  setNotice(t("error.internal"));
-                  return;
-                }
-                setMemory([]);
-                setAudit([]);
-                setUsage({ cost_usd: 0, model_calls: 0, run_count: 0 });
-                setThreadId(null);
-                localStorage.removeItem("jobpilot-thread");
-                setEntries([]);
-                setPending(null);
-              })();
-            }}
+            onWipe={() => void wipeStored()}
           />
           </details>
         </div>
+      </div>
+      <aside className="my-4 hidden w-72 shrink-0 overflow-y-auto rounded-2xl border border-ink/10 bg-white p-4 lg:block">
+        <AccountPanel
+          catalog={catalog}
+          memory={memory}
+          usage={usage}
+          audit={audit}
+          onWipe={() => void wipeStored()}
+        />
+      </aside>
       </main>
     </div>
   );

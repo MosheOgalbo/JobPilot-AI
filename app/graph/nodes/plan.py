@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.graph.nodes.common import language_of
+from app.graph.nodes.common import language_of, last_user_text
+from app.graph.session_lookup import clip_for_reply
 from app.graph.state import JobPilotState
 from app.i18n.catalog import t
 
@@ -36,4 +37,4 @@ def _next_question(state: JobPilotState) -> str:
     lang = language_of(state)
     if str(state.get("selected_job_id") or "").strip():
         return t("compose.ask_selected", lang)
-    return t("clarify.question", lang)
+    return t("clarify.question", lang, text=clip_for_reply(last_user_text(state)))

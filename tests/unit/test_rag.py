@@ -168,3 +168,32 @@ def test_job_postings_are_indexed_apart_from_profile_evidence(tmp_path: Path) ->
     assert all(hit.source.startswith("civil-service#") for hit in jobs.hits)
     evidence = search_evidence("מנהל מערכות מידע בבית חולים", settings)
     assert all(not hit.source.startswith("civil-service#") for hit in evidence.hits)
+
+
+def test_profile_rows_are_loaded_once(tmp_path: Path) -> None:
+    """Two searches of the same bank read the stored vectors once."""
+    from app.llm.embeddings import OfflineHashEmbeddings
+
+    embedder = OfflineHashEmbeddings()
+    text = "Built FastAPI services for a backend team"
+
+    class Bank:
+        def __init__(self) -> None:
+            self.gets = 0
+            self.embeddings = embedder
+
+        def get(self, include: list[str]) -> dict[str, object]:
+            self.gets += 1
+            return {
+                "documents": [text],
+                "metadatas": [{"evidence_id": "ev-1", "source": "cv"}],
+                "embeddings": [embedder.embed_query(text)],
+            }
+
+    bank = Bank()
+    settings = _settings(tmp_path)
+    first = search_evidence("FastAPI backend", settings, store=bank)  # type: ignore[arg-type]
+    second = search_evidence("Docker and FastAPI", settings, store=bank)  # type: ignore[arg-type]
+    assert bank.gets == 1
+    assert first.status == "met"
+    assert second.status == "missing"

@@ -46,8 +46,8 @@ export function DecisionCard({
   }
 
   return (
-    <section className="flex flex-col gap-4 rounded-md bg-white p-4 shadow-sm">
-      <h2 className="text-balance text-lg font-semibold">
+    <section className="flex flex-col gap-3 rounded-2xl border border-ink/10 bg-white p-4 shadow-sm">
+      <h2 className="shrink-0 text-balance text-base font-semibold leading-6">
         {pending.question || (pending.type === "select_job" ? t("status.pick_job") : t("approval.title"))}
       </h2>
       {(pending.issues || []).map((issue) => (
@@ -68,21 +68,31 @@ export function DecisionCard({
           {(pending.jobs || []).map((job) => {
             const id = job.job_id || "";
             const selected = id === jobId;
+            const score = Number.isFinite(job.score) ? t("ui.fit_score").replace("{score}", String(job.score)) : "";
+            const url = job.url?.startsWith("http") ? job.url : "";
             return (
-              <button
+              <div
                 key={id || job.title}
-                type="button"
-                aria-pressed={selected}
-                className={`min-w-0 rounded-md border px-3 py-3 text-start ${selected ? "border-accent bg-accent/5" : "border-ink/10"}`}
-                onClick={() => setJobId(id)}
+                className={`min-w-0 rounded-xl border px-3 py-3 ${selected ? "border-accent bg-accent/5" : "border-ink/10 bg-paper"}`}
               >
-                <span className="block text-pretty font-semibold">
-                  {job.title} — {job.company}
-                </span>
-                <span dir="ltr" className="mt-1 block text-start text-sm tabular-nums text-muted">
-                  {Number.isFinite(job.score) ? job.score : ""} {id}
-                </span>
-              </button>
+                <button type="button" aria-pressed={selected} className="w-full text-start" onClick={() => setJobId(id)}>
+                  <span className="block text-pretty font-semibold leading-6">{job.title}</span>
+                  <span className="mt-0.5 block text-sm text-muted">{job.company}</span>
+                  <span className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
+                    {score ? <span className="tabular-nums">{score}</span> : null}
+                    {id ? (
+                      <span dir="ltr" className="text-start">
+                        {t("ui.job_ref").replace("{id}", id)}
+                      </span>
+                    ) : null}
+                  </span>
+                </button>
+                {url ? (
+                  <a href={url} dir="ltr" target="_blank" rel="noreferrer" className="mt-2 block break-all text-start text-xs text-accent underline">
+                    {url}
+                  </a>
+                ) : null}
+              </div>
             );
           })}
         </div>
@@ -105,7 +115,7 @@ export function DecisionCard({
           />
         </div>
       ) : null}
-      <div className="flex flex-wrap gap-3">
+      <div className="flex shrink-0 flex-wrap gap-2 border-t border-ink/10 pt-3">
         {decisions.map((kind) => (
           <Button key={kind} variant={kind === primary ? "primary" : "secondary"} disabled={busy} onClick={() => decide(kind)}>
             {label(kind)}

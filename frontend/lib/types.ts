@@ -14,6 +14,7 @@ export type JobCard = {
   job_id?: string;
   title?: string;
   company?: string;
+  url?: string;
   score?: number;
 };
 

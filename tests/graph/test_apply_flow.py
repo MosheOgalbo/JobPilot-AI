@@ -148,6 +148,50 @@ def test_every_opening_is_scored_and_the_model_sees_evidence_text() -> None:
     assert [item["job_id"] for item in _card(paused)["jobs"]] == ["high", "low"]
 
 
+def test_a_short_board_drops_openings_that_share_no_words() -> None:
+    """Five openings are already under the old cap. Only the matching one is kept."""
+    from langchain_core.messages import HumanMessage
+
+    from app.graph.nodes.common import bind_deps
+    from app.graph.subgraphs.apply_flow import collect_jobs
+
+    openings = [
+        {"job_id": f"n{index}", "title": f"רופא {index}", "description": "פסיכיאטריה ומחלקה"} for index in range(4)
+    ]
+    openings.append({"job_id": "be", "title": "Backend engineer", "description": "Python and FastAPI"})
+    ports, _writers = deps_for(list_jobs=lambda: openings, search_evidence=lambda _query: [])
+    bind_deps(ports)
+    result = collect_jobs({"messages": [HumanMessage(content="מצא משרת backend")]})
+    assert [item["job_id"] for item in result["jobs"]] == ["be"]
+
+
+def test_no_shared_words_skips_the_fit_model() -> None:
+    """Unrelated openings are not scored. The supervisor is the only model call."""
+    openings = [
+        {"job_id": "a", "title": "רופא", "description": "פסיכיאטריה"},
+        {"job_id": "b", "title": "אחות", "description": "מחלקה"},
+    ]
+    ports, writers = deps_for(intent("apply"), list_jobs=lambda: openings, search_evidence=lambda _query: [])
+    done = run(ports, "Find a pottery kiln")[0]
+    assert "none were sent for analysis" in done["answer"]
+    assert writers["gmail_create_draft"].calls == []
+    assert ports.main.calls == 1  # type: ignore[attr-defined]
+
+
+def test_parallel_map_keeps_input_order() -> None:
+    """A slow first item still comes back first. Cards stay tied to the right opening."""
+    import time
+
+    from app.graph.subgraphs.apply_flow import _map_ordered
+
+    def work(item: int) -> int:
+        if item == 0:
+            time.sleep(0.05)
+        return item
+
+    assert _map_ordered([0, 1, 2], work, 3) == [0, 1, 2]
+
+
 def test_a_long_board_is_cut_to_jobs_that_match_the_profile() -> None:
     """Unrelated tenders stay out of the model. The profile match stays first."""
     from langchain_core.messages import HumanMessage

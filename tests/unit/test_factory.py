@@ -10,7 +10,7 @@ from pydantic import SecretStr
 
 from app.errors import ConfigurationError
 from app.llm.embeddings import OfflineHashEmbeddings, create_embeddings
-from app.llm.factory import create_model, create_model_by_name
+from app.llm.factory import AGENT_MODELS, create_agent_models, create_model, create_model_by_name
 from app.llm.offline_model import OfflineDemoModel
 from app.llm.pricing import estimate_cost_usd
 from app.settings import Settings
@@ -97,6 +97,58 @@ def test_keyed_model_is_built_with_sdk_retries_off(monkeypatch: pytest.MonkeyPat
     assert kwargs["reasoning_effort"] == "low"
 
 
+def test_gpt6_names_receive_reasoning_effort(monkeypatch: pytest.MonkeyPatch) -> None:
+    """gpt-6 accepts the same reasoning argument the factory already sends to gpt-5."""
+    captured: dict[str, object] = {}
+
+    def fake_init(name: str, **kwargs: object) -> OfflineDemoModel:
+        captured["name"] = name
+        captured["kwargs"] = kwargs
+        return OfflineDemoModel()
+
+    monkeypatch.setattr("langchain.chat_models.init_chat_model", fake_init)
+    settings = _settings(
+        model_name="openai:gpt-6.1-terra",
+        light_model_name="openai:gpt-6-luna",
+        openai_api_key=SecretStr(_SECRET),
+        reasoning_effort="low",
+    )
+    create_model(settings, "main")
+    create_model(settings, "light")
+    assert captured["name"] == "openai:gpt-6-luna"
+    kwargs = captured["kwargs"]
+    assert isinstance(kwargs, dict)
+    assert kwargs["reasoning_effort"] == "low"
+
+
+def test_agent_table_sets_effort_and_skips_temperature_while_reasoning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Luna can be deterministic. Terra keeps low effort and does not send temperature."""
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_init(name: str, **kwargs: object) -> OfflineDemoModel:
+        calls.append((name, kwargs))
+        return OfflineDemoModel()
+
+    monkeypatch.setattr("langchain.chat_models.init_chat_model", fake_init)
+    settings = _settings(
+        model_name="openai:gpt-6.1-terra",
+        openai_api_key=SecretStr(_SECRET),
+        reasoning_effort="high",
+    )
+    built = create_agent_models(settings)
+    assert set(built) == set(AGENT_MODELS)
+    luna = [kwargs for name, kwargs in calls if name == "openai:gpt-6-luna"]
+    terra = [kwargs for name, kwargs in calls if name == "openai:gpt-6.1-terra"]
+    assert [item["reasoning_effort"] for item in luna] == ["none", "none", "none"]
+    assert sum("temperature" in item for item in luna) == 2
+    assert all(item["reasoning_effort"] == "low" for item in terra)
+    assert all("temperature" not in item for item in terra)
+    offline = create_agent_models(_settings())
+    assert all(isinstance(model, OfflineDemoModel) for model in offline.values())
+
+
 def test_reasoning_effort_is_not_sent_to_anthropic(monkeypatch: pytest.MonkeyPatch) -> None:
     """Anthropic does not accept the OpenAI reasoning argument."""
     captured: dict[str, object] = {}
@@ -131,6 +183,8 @@ def test_cost_table_is_an_estimate_not_an_invoice() -> None:
     """Known models use the local table. An unknown name costs nothing."""
     assert estimate_cost_usd("offline:demo", 1000, 1000) == 0.0
     assert estimate_cost_usd("openai:gpt-5-mini", 1_000_000, 1_000_000) == pytest.approx(2.25)
+    assert estimate_cost_usd("openai:gpt-6-luna", 1_000_000, 0) == pytest.approx(0.05)
+    assert estimate_cost_usd("openai:gpt-6.1-terra", 0, 1_000_000) == pytest.approx(2.50)
     assert estimate_cost_usd("missing:model", 50, 50) == 0.0
 
 

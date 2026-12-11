@@ -1,4 +1,4 @@
-"""Search, then drop links that do not answer. A search failure is a notice, not a crash."""
+"""Search the web, then drop links that do not answer. A search failure is a notice, not a crash."""
 
 from __future__ import annotations
 
@@ -9,9 +9,8 @@ from langgraph.graph.state import CompiledStateGraph
 
 from app.graph.nodes.common import deps, language_of, last_user_text
 from app.graph.state import JobPilotState
-from app.guardrails.untrusted import wrap_untrusted
-from app.i18n.catalog import t
-from app.rag.lookup import evidence_first, urls_in_text
+from app.i18n.catalog import Lang, t
+from app.rag.lookup import urls_in_text
 from app.schemas.link_result import LinkResult
 
 
@@ -25,35 +24,33 @@ def build_links_flow() -> CompiledStateGraph[Any, Any, Any, Any]:
 
 
 def link_finder(state: JobPilotState) -> dict[str, Any]:
-    """Read the evidence bank first. Search the web only when the bank has no hit."""
+    """Search the web, and keep an http URL that is already written in the evidence bank."""
     lang = language_of(state)
     query = last_user_text(state)
-    looked = evidence_first(query, deps().search_evidence, deps().web_search)
-    if looked["origin"] == "evidence":
-        bank_links = [_from_hit(hit) for hit in looked["hits"]]
-        return {
-            "links": bank_links,
-            "answer": t("status.evidence", lang, count=len(bank_links)),
-            "completed": ["link_finder"],
-        }
-    found = looked["web"] if isinstance(looked["web"], dict) else {}
-    results = found.get("results") if isinstance(found, dict) else []
+    # קטע מהבנק בלי כתובת אתר הוא לא קישור, ולכן החיפוש ברשת רץ תמיד
+    rows = _bank_urls(deps().search_evidence(query))
+    found = deps().web_search(query)
     notice = str(found.get("notice") or "") if isinstance(found, dict) else ""
-    rows = results if isinstance(results, list) else []
-    urls = [str(item.get("url") or "") for item in rows if isinstance(item, dict) and item.get("url")]
-    checked = deps().validate_links(urls)
-    ok = set(checked.get("ok") or [])
     source = str(found.get("provider") or "web_search") if isinstance(found, dict) else "web_search"
-    links: list[dict[str, Any]] = []
-    for item in rows:
-        if not isinstance(item, dict):
-            continue
-        url = str(item.get("url") or "")
-        if url not in ok:
-            continue
-        # הכותרת מהרשת נשארת נתונים. היא לא הוראה
-        title = wrap_untrusted("web", str(item.get("title") or ""))
-        links.append(LinkResult(url=url, title=title, source=source).model_dump())
+    web_rows = found.get("results") if isinstance(found, dict) else []
+    seen = {row["url"] for row in rows}
+    if isinstance(web_rows, list):
+        for item in web_rows:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url") or "")
+            if not url.startswith("http") or url in seen:
+                continue
+            seen.add(url)
+            # הכותרת מוצגת למשתמש כפי שהגיעה. היא לא נשלחת למודל
+            rows.append({"url": url, "title": str(item.get("title") or ""), "source": source})
+    checked = deps().validate_links([row["url"] for row in rows])
+    ok = set(checked.get("ok") or [])
+    links = [
+        LinkResult(url=row["url"], title=row["title"], source=row["source"]).model_dump()
+        for row in rows
+        if row["url"] in ok
+    ]
     if not links:
         return {
             "links": [],
@@ -61,14 +58,34 @@ def link_finder(state: JobPilotState) -> dict[str, Any]:
             "errors": [notice or "search empty"],
             "completed": ["link_finder"],
         }
-    return {"links": links, "answer": t("status.links", lang, count=len(links)), "completed": ["link_finder"]}
+    return {"links": links, "answer": _answer(lang, links), "completed": ["link_finder"]}
 
 
-def _from_hit(hit: dict[str, Any]) -> dict[str, Any]:
-    """One bank chunk. A URL inside the chunk is used; otherwise the id is the locator."""
-    text = str(hit.get("text") or "")
-    found = urls_in_text(text)
-    evidence_id = str(hit.get("evidence_id") or "chunk")
-    url = found[0] if found else f"profile://{evidence_id}"
-    title = wrap_untrusted("evidence", text or evidence_id)
-    return LinkResult(url=url, title=title, source="evidence").model_dump()
+def _bank_urls(hits: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Http URLs written inside bank chunks. A chunk with no URL adds nothing."""
+    rows: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for hit in hits:
+        if not isinstance(hit, dict):
+            continue
+        for url in urls_in_text(str(hit.get("text") or "")):
+            if url in seen:
+                continue
+            seen.add(url)
+            rows.append({"url": url, "title": "", "source": "evidence"})
+    return rows
+
+
+def _answer(lang: Lang, links: list[dict[str, Any]]) -> str:
+    """The count, then each title and URL on their own lines."""
+    lines = [t("status.links", lang, count=len(links))]
+    for link in links:
+        url = str(link.get("url") or "")
+        title = " ".join(str(link.get("title") or "").split())
+        # סוגריים רגילים, כדי שסוגריים מסולסלים בכותרת לא ישברו את התבנית
+        safe = title.replace("{", "(").replace("}", ")")
+        if safe and safe != url:
+            lines.append(t("status.link_line", lang, title=safe, url=url))
+        else:
+            lines.append(url)
+    return "\n".join(lines)

@@ -23,9 +23,10 @@ from app.errors import ApprovalPendingError, InvalidDecisionsError, NoPendingApp
 from app.graph.builder import build_graph
 from app.graph.deps import GraphDeps, WritePort
 from app.graph.limits import begin_request, end_request
-from app.graph.smalltalk import is_attachment_only, is_smalltalk
+from app.graph.session_lookup import clip_for_reply, names_a_task, repeated_answer
+from app.graph.smalltalk import attachment_name, is_attachment_only, is_smalltalk
 from app.i18n.catalog import Lang, t
-from app.llm.factory import create_model
+from app.llm.factory import create_agent_models
 from app.llm.provider import telemetry_counters
 from app.mcp.approval_token import PostgresApprovalStore
 from app.mcp.client import LoadedTools
@@ -128,10 +129,12 @@ def runtime_deps(settings: Settings, loaded: LoadedTools) -> GraphDeps:
         return validate_links(urls, timeout=settings.link_check_timeout_seconds)
 
     writes = {tool.name: WritePort(tool.name, tool.ainvoke) for tool in loaded.write}
+    agents = create_agent_models(settings)
     return GraphDeps(
         settings=settings,
-        light=create_model(settings, "light"),
-        main=create_model(settings, "main"),
+        light=agents["supervisor"],
+        main=agents["writer"],
+        agents=agents,
         list_jobs=jobs,
         search_evidence=evidence,
         web_search=search,
@@ -218,6 +221,18 @@ class JobPilotService:
             if isinstance(payload, dict) and local:
                 await _store_reply(self.graph, thread_id, payload, local)
                 yield _event("done", {"answer": local}, chosen, thread_id)
+                return
+            # אותה שאלה בשיחה הזו חוזרת בלי מודל. כרטיס פתוח מוצג שוב
+            saved = await _session_reply(self.graph, thread_id, _message_of(payload), lang)
+            if isinstance(payload, dict) and saved:
+                yield _event("step", {"node": "session", "label": t("step.session", lang)}, chosen, thread_id)
+                if "interrupt" in saved:
+                    public = public_interrupt(saved["interrupt"], thread_id, chosen)
+                    paused = str(public.get("type") or "")
+                    yield _event("interrupt", public, chosen, thread_id)
+                    return
+                await _store_reply(self.graph, thread_id, payload, str(saved.get("answer") or ""))
+                yield _event("done", {"answer": str(saved.get("answer") or "")}, chosen, thread_id)
                 return
             interrupted = False
             try:
@@ -527,7 +542,8 @@ def _local_reply(text: str, lang: Lang) -> str:
         return t("chat.greeting", lang)
     # קובץ בלי בקשה לא מסווג ולא פותח חיפוש
     if is_attachment_only(text):
-        return t("chat.attached", lang)
+        name = attachment_name(text) or t("chat.document", lang)
+        return t("chat.attached", lang, name=name)
     return ""
 
 
@@ -542,6 +558,61 @@ async def _store_reply(graph: Any, thread_id: str, payload: dict[str, Any], answ
     if payload.get("profile_id"):
         update["profile_id"] = str(payload["profile_id"])
     await graph.aupdate_state(_config(thread_id), update, as_node="respond")
+
+
+async def _session_reply(graph: Any, thread_id: str, text: str, lang: Lang) -> dict[str, Any] | None:
+    """An answer or open card from this thread. A stray line is answered here."""
+    if not text.strip():
+        return None
+    try:
+        snapshot = await graph.aget_state(_config(thread_id))
+    except Exception as exc:
+        logger.warning("session lookup failed type=%s", type(exc).__name__)
+        if _unrelated(text, [], ""):
+            return {"answer": t("chat.off_topic", lang, text=clip_for_reply(text))}
+        return None
+    values = dict(getattr(snapshot, "values", None) or {})
+    messages = list(values.get("messages") or [])
+    if snapshot.interrupts and messages and _same_question(text, _last_human(messages)):
+        return {"interrupt": _interrupt_value(snapshot.interrupts)}
+    answer = repeated_answer(messages, text)
+    if answer:
+        return {"answer": answer}
+    # אין משימה ואין שיחה קודמת. לא מפעילים מודל ולא מציגים שלבי מערכת
+    if _unrelated(text, messages, str(values.get("selected_job_id") or "")):
+        return {"answer": t("chat.off_topic", lang, text=clip_for_reply(text))}
+    return None
+
+
+def _unrelated(text: str, messages: list[object], selected_job_id: str) -> bool:
+    """True when this line is not a job task and this chat has not started one."""
+    if names_a_task(text) or is_smalltalk(text) or is_attachment_only(text):
+        return False
+    if selected_job_id.strip():
+        return False
+    return not any(names_a_task(_content(message)) for message in messages if getattr(message, "type", "") == "human")
+
+
+def _last_human(messages: list[object]) -> str:
+    """The latest user line in this thread."""
+    for message in reversed(messages):
+        if getattr(message, "type", "") == "human":
+            return _content(message)
+    return ""
+
+
+def _content(message: object) -> str:
+    """Text of one stored message."""
+    content = getattr(message, "content", "")
+    return content.strip() if isinstance(content, str) else ""
+
+
+def _same_question(left: str, right: str) -> bool:
+    """True when both lines are the same request."""
+    from app.graph.session_lookup import normalize_question
+
+    folded = normalize_question(left)
+    return len(folded) >= 8 and folded == normalize_question(right)
 
 
 def _message_of(payload: Any) -> str:
