@@ -32,6 +32,10 @@ _TASK_WORDS = (
     "outreach",
     "recruiter",
     "improve",
+    # הזרקה נכנסת לגרף, כדי שהביטחון הנמוך יפתח שאלת הבהרה ולא תשובה מקומית
+    "ignore previous",
+    "ignore all",
+    "התעלם",
 )
 _MIN_REPEAT = 8
 

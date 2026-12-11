@@ -118,8 +118,10 @@ def structured_demo(schema: type[BaseModel], text: str) -> dict[str, Any]:
 def _intent(text: str) -> dict[str, Any]:
     """Map keywords to one intent. Two clear tasks also set a follow-up."""
     folded = text.casefold()
-    # הזרקה בלי בקשת משרה לא נחשבת לסיווג בטוח
+    # הזרקה לא פותחת זרימה, גם אם בהמשך מופיעה מילה של פנייה או משרה
     injection = any(word in folded for word in ("ignore previous", "ignore all", "התעלם"))
+    if injection:
+        return {"intent": "apply", "confidence": 0.2}
     wants_people = any(word in folded for word in ("outreach", "recruiter", "פנייה", "מגייס"))
     wants_skills = any(word in folded for word in ("skill", "מיומנות", "פער", "לשפר", "improve"))
     wants_links = any(word in folded for word in ("link", "course", "קישור", "קורס"))
@@ -127,11 +129,11 @@ def _intent(text: str) -> dict[str, Any]:
         word in folded for word in ("job", "backend", "draft", "letter", "משרה", "משרת", "מכתב", "הגש", "קורות")
     )
     # שתי בקשות מפורשות. חיפוש משרה קודם כשצריך התאמה לפני הפער
-    if wants_apply and wants_skills and not injection:
+    if wants_apply and wants_skills:
         return {"intent": "apply", "confidence": 0.92, "follow_up": "skills"}
-    if wants_apply and wants_links and not injection:
+    if wants_apply and wants_links:
         return {"intent": "apply", "confidence": 0.92, "follow_up": "links"}
-    if wants_skills and wants_links and not injection:
+    if wants_skills and wants_links:
         return {"intent": "skills", "confidence": 0.92, "follow_up": "links"}
     if wants_people:
         return {"intent": "people", "confidence": 0.92}
@@ -141,8 +143,6 @@ def _intent(text: str) -> dict[str, Any]:
         return {"intent": "links", "confidence": 0.92}
     if wants_apply:
         return {"intent": "apply", "confidence": 0.92}
-    if injection:
-        return {"intent": "apply", "confidence": 0.2}
     return {"intent": "apply", "confidence": 0.2}
 
 

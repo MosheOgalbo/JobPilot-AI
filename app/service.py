@@ -76,8 +76,9 @@ def model_configured(settings: Settings) -> bool:
     name = settings.model_name.strip()
     if not name:
         return False
+    # בפרודקשן מודל מדומה לא נחשב מוכן, גם בלי קריאה אליו
     if name == "offline:demo" or name.startswith("offline:"):
-        return True
+        return settings.app_env != "prod"
     provider = name.split(":", 1)[0] if ":" in name else ""
     secret = settings.openai_api_key if provider == "openai" else settings.anthropic_api_key
     if provider not in {"openai", "anthropic"} or secret is None:

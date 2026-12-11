@@ -130,8 +130,17 @@ def _has_provider_key(settings: Settings, provider: str) -> bool:
 def _check_primary_model(settings: Settings) -> list[ConfigProblem]:
     """Require a key when the primary model is not the offline stand-in."""
     name = settings.model_name.strip()
-    # מצב לא מקוון לא פונה לרשת ולא צריך מפתח
-    if name == "offline:demo":
+    # מצב לא מקוון לא פונה לרשת ולא צריך מפתח. בפרודקשן הוא לא תשובה אמיתית
+    if name == "offline:demo" or name.startswith("offline:"):
+        if settings.app_env == "prod":
+            return [
+                _problem(
+                    "MODEL_NAME",
+                    "error",
+                    "offline stand-in is not allowed while APP_ENV=prod",
+                    "Set MODEL_NAME to a real provider model and provide its key.",
+                )
+            ]
         return []
     return _model_key_problems(settings, name, "MODEL_NAME", when_missing="error")
 

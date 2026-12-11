@@ -108,6 +108,24 @@ def test_short_secret_is_an_error() -> None:
     assert any(item.variable == "APPROVAL_SECRET" and item.severity == "error" for item in problems)
 
 
+def test_prod_rejects_the_offline_stand_in() -> None:
+    """Production does not start on the labelled stand-in, and readiness agrees."""
+    from app.service import model_configured
+
+    problems = validate_settings_at_startup(
+        _settings(app_env="prod", api_key=SecretStr("k" * 32), approval_secret=SecretStr("x" * 32))
+    )
+    assert any(item.variable == "MODEL_NAME" and item.severity == "error" for item in problems)
+    assert model_configured(_settings()) is True
+    assert model_configured(_settings(app_env="prod")) is False
+    paid = _settings(
+        app_env="prod",
+        model_name="openai:gpt-6.1-terra",
+        openai_api_key=SecretStr("sk-test-value-not-real"),
+    )
+    assert model_configured(paid) is True
+
+
 def test_prod_requires_an_api_key() -> None:
     """A public deploy without API_KEY is a startup error."""
     problems = validate_settings_at_startup(_settings(app_env="prod", approval_secret=SecretStr("x" * 32)))
