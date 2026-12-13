@@ -24,6 +24,7 @@ export function DecisionCard({
   const t = (key: string) => textOf(catalog, key);
   const decisions = (pending.allowed_decisions || []).filter((kind) => kind !== "answer");
   const primary = decisions.find((kind) => kind === "approve" || kind === "select") || decisions[0];
+  const pickable = pending.type === "select_job";
 
   function label(kind: string) {
     if (kind === "approve" || kind === "select") return t("approval.approve");
@@ -73,9 +74,18 @@ export function DecisionCard({
             return (
               <div
                 key={id || job.title}
-                className={`min-w-0 rounded-xl border px-3 py-3 ${selected ? "border-accent bg-accent/5" : "border-ink/10 bg-paper"}`}
+                className={`min-w-0 rounded-xl border px-3 py-3 ${selected ? "border-accent bg-accent/5" : "border-ink/10 bg-paper"} ${pickable ? "hover:border-accent" : ""}`}
               >
-                <button type="button" aria-pressed={selected} className="w-full text-start" onClick={() => setJobId(id)}>
+                <button
+                  type="button"
+                  aria-pressed={selected}
+                  disabled={busy || !id}
+                  className="w-full text-start disabled:opacity-50"
+                  onClick={() => {
+                    setJobId(id);
+                    if (pickable) onDecide({ type: "select", job_id: id });
+                  }}
+                >
                   <span className="block text-pretty font-semibold leading-6">{job.title}</span>
                   <span className="mt-0.5 block text-sm text-muted">{job.company}</span>
                   <span className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">

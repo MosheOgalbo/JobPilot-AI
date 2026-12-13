@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { AccountPanel } from "@/components/account-panel";
 import { DecisionCard } from "@/components/decision-card";
@@ -37,9 +37,12 @@ export function ChatApp() {
   const [apiKey, setApiKey] = useState("");
   const [keyRequired, setKeyRequired] = useState(false);
   const [notice, setNotice] = useState("");
+  const [status, setStatus] = useState("");
   const [attachment, setAttachment] = useState<File | null>(null);
   const [queuedNote, setQueuedNote] = useState("");
   const liveAnswer = useRef<number | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
   const waitingRef = useRef(false);
   const threadRef = useRef<string | null>(null);
   const pendingRef = useRef<Pending | null>(null);
@@ -72,9 +75,13 @@ export function ChatApp() {
       setThreadId(id);
       localStorage.setItem("jobpilot-thread", id);
     }
-    if (event.event === "step") push("step", String(event.data.label || event.data.node || ""));
-    if (event.event === "token") showAnswer(String(event.data.text || ""));
+    if (event.event === "step") setStatus(String(event.data.label || event.data.node || ""));
+    if (event.event === "token") {
+      setStatus("");
+      showAnswer(String(event.data.text || ""));
+    }
     if (event.event === "interrupt") {
+      setStatus("");
       liveAnswer.current = null;
       const card = event.data as Pending;
       pendingRef.current = card;
@@ -82,11 +89,15 @@ export function ChatApp() {
       setPending(card);
     }
     if (event.event === "done") {
+      setStatus("");
       pendingRef.current = null;
       setPending(null);
       showAnswer(String(event.data.answer || ""));
     }
-    if (event.event === "error") push("assistant", String(event.data.message || t("error.internal")));
+    if (event.event === "error") {
+      setStatus("");
+      push("assistant", String(event.data.message || t("error.internal")));
+    }
   }
 
   async function refreshSide(key: string, id: string) {
@@ -108,14 +119,14 @@ export function ChatApp() {
     document.documentElement.lang = initial;
     document.documentElement.dir = initial === "he" ? "rtl" : "ltr";
     const id = userId();
+    let cancelled = false;
     void (async () => {
-      const messages = await getCatalog(initial);
+      const [messages, required, ready] = await Promise.all([getCatalog(initial), getAccess(), getReadyMessage()]);
+      if (cancelled) return;
       setCatalog(messages);
-      const required = await getAccess();
       setKeyRequired(required);
-      const ready = await getReadyMessage();
       if (ready) setNotice(ready);
-      if (!storedThread) return;
+      if (!storedThread || threadRef.current !== storedThread) return;
       const thread = await getThread(storedThread, id, storedKey);
       if (!thread) {
         localStorage.removeItem("jobpilot-thread");
@@ -135,10 +146,14 @@ export function ChatApp() {
       if (question && !restored.some((item) => item.text === question)) {
         restored.push({ id: nextId++, role: "assistant", text: question });
       }
+      if (cancelled || threadRef.current !== storedThread) return;
       setEntries(restored);
       pendingRef.current = thread.pending;
       setPending(thread.pending);
     })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -150,14 +165,16 @@ export function ChatApp() {
     waitingRef.current = true;
     setWaiting(true);
     setNotice("");
+    setStatus("");
     try {
       const message = await task();
       if (message) setNotice(message);
-      await refreshSide(apiKey, userId());
     } finally {
       waitingRef.current = false;
       setWaiting(false);
+      setStatus("");
     }
+    void refreshSide(apiKey, userId());
   }
 
   async function messageWithFile(content: string, file: File | null): Promise<string | null> {
@@ -222,13 +239,10 @@ export function ChatApp() {
     setQueuedNote(t("ui.queued"));
   }
 
-  async function sendMessage(event: FormEvent) {
-    event.preventDefault();
-    const content = draft.trim();
-    const file = attachment;
+  async function submitText(text: string, file: File | null) {
+    const content = text.trim();
     if (!content && !file) return;
-    setDraft("");
-    setAttachment(null);
+    pinned.current = true;
     const card = pendingRef.current;
     if (waitingRef.current || (card && card.type !== "clarify")) {
       hold(content, file);
@@ -238,7 +252,36 @@ export function ChatApp() {
     await pump();
   }
 
+  async function sendMessage(event: FormEvent) {
+    event.preventDefault();
+    const content = draft.trim();
+    const file = attachment;
+    if (!content && !file) return;
+    setDraft("");
+    setAttachment(null);
+    await submitText(content, file);
+  }
+
+  function onComposerKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
+  }
+
+  function onScroll() {
+    const node = scroller.current;
+    if (!node) return;
+    pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80;
+  }
+
+  useLayoutEffect(() => {
+    const node = scroller.current;
+    if (!node || !pinned.current) return;
+    node.scrollTop = node.scrollHeight;
+  }, [entries, pending, status, waiting, notice, queuedNote]);
+
   async function decide(decision: Decision) {
+    pinned.current = true;
     const current = threadRef.current;
     if (!current || waitingRef.current) return;
     pendingRef.current = null;
@@ -303,17 +346,17 @@ export function ChatApp() {
       </header>
       <main className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 gap-4 px-4">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div ref={scroller} className="flex min-h-0 flex-1 flex-col overflow-y-auto" onScroll={onScroll}>
           <MessageLog
             entries={entries}
             empty={t("ui.empty")}
             assistantLabel={t("ui.assistant")}
             suggestions={
-              pending
-                ? []
-                : [t("ui.suggest_apply"), t("ui.suggest_skills"), t("ui.suggest_links"), t("ui.suggest_people")]
+              entries.length === 0 && !pending && catalog["ui.suggest_apply"]
+                ? [t("ui.suggest_apply"), t("ui.suggest_skills"), t("ui.suggest_links"), t("ui.suggest_people")]
+                : []
             }
-            onSuggest={setDraft}
+            onSuggest={(text) => void submitText(text, null)}
           />
           {pending ? (
             <div className="pb-3">
@@ -331,11 +374,11 @@ export function ChatApp() {
           {waiting ? (
             <p className="flex items-center gap-3 text-sm text-muted">
               <AssistantMark label={t("ui.assistant")} />
-              {t("ui.thinking")}
+              {status || t("ui.thinking")}
             </p>
           ) : null}
           {queuedNote ? <p className="text-pretty text-sm text-muted">{queuedNote}</p> : null}
-          <div className="flex items-end gap-2 rounded-2xl border border-ink/10 bg-white p-2 shadow-sm">
+          <div className="flex items-end gap-2 rounded-2xl border border-ink/10 bg-white p-2 shadow-sm focus-within:border-accent">
             <textarea
               className="max-h-28 min-h-11 min-w-0 flex-1 resize-none bg-transparent px-2 py-2 outline-none"
               rows={1}
@@ -346,6 +389,7 @@ export function ChatApp() {
               placeholder={pending?.question || t("ui.placeholder")}
               aria-label={t("ui.placeholder")}
               onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={onComposerKey}
             />
             <Button type="submit" className="shrink-0 rounded-xl" disabled={!draft.trim() && !attachment}>
               {t("ui.send")}

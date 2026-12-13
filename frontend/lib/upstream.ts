@@ -1,6 +1,12 @@
 import { NextRequest } from "next/server";
 
-const HOP_BY_HOP = new Set(["host", "connection", "content-length", "transfer-encoding"]);
+const HOP_BY_HOP = new Set([
+  "host",
+  "connection",
+  "content-length",
+  "transfer-encoding",
+  "accept-encoding",
+]);
 
 export async function proxyTo(request: NextRequest, pathname: string): Promise<Response> {
   const base = (process.env.API_INTERNAL_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
@@ -18,21 +24,5 @@ export async function proxyTo(request: NextRequest, pathname: string): Promise<R
   if (type) responseHeaders.set("content-type", type);
   responseHeaders.set("cache-control", "no-cache, no-transform");
   responseHeaders.set("x-accel-buffering", "no");
-  const source = upstream.body;
-  if (!source) return new Response(null, { status: upstream.status, headers: responseHeaders });
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      const reader = source.getReader();
-      try {
-        while (true) {
-          const chunk = await reader.read();
-          if (chunk.done) break;
-          controller.enqueue(chunk.value);
-        }
-      } finally {
-        controller.close();
-      }
-    },
-  });
-  return new Response(stream, { status: upstream.status, headers: responseHeaders });
+  return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
 }
