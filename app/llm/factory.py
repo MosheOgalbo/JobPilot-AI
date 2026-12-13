@@ -31,13 +31,15 @@ class AgentModelSpec(TypedDict):
 
 
 # הטבלה היא מקור האמת לשיחה חיה. offline:demo במודל הראשי מחליף את כולה.
+# luna בלי reasoning: סיווג, דירוג הרשימה, וביקורת ראשונה. terra רק לטיוטה ולביקורת שנכשלה.
 AGENT_MODELS: dict[str, AgentModelSpec] = {
     "supervisor": {"model": "gpt-6-luna", "reasoning_effort": "none", "temperature": 0},
-    "critic": {"model": "gpt-6-luna", "reasoning_effort": "none", "temperature": 0},
-    "fit_analyst": {"model": "gpt-6.1-terra", "reasoning_effort": "low", "temperature": 0},
-    "writer": {"model": "gpt-6.1-terra", "reasoning_effort": "low"},
+    "fit_analyst": {"model": "gpt-6-luna", "reasoning_effort": "none", "temperature": 0},
     "skills_planner": {"model": "gpt-6-luna", "reasoning_effort": "none"},
+    "critic": {"model": "gpt-6-luna", "reasoning_effort": "none", "temperature": 0},
+    "writer": {"model": "gpt-6.1-terra", "reasoning_effort": "low"},
     "outreach_writer": {"model": "gpt-6.1-terra", "reasoning_effort": "low"},
+    "critic_deep": {"model": "gpt-6.1-terra", "reasoning_effort": "low"},
 }
 
 

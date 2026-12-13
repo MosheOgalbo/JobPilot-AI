@@ -141,8 +141,8 @@ def test_agent_table_sets_effort_and_skips_temperature_while_reasoning(
     assert set(built) == set(AGENT_MODELS)
     luna = [kwargs for name, kwargs in calls if name == "openai:gpt-6-luna"]
     terra = [kwargs for name, kwargs in calls if name == "openai:gpt-6.1-terra"]
-    assert [item["reasoning_effort"] for item in luna] == ["none", "none", "none"]
-    assert sum("temperature" in item for item in luna) == 2
+    assert [item["reasoning_effort"] for item in luna] == ["none", "none", "none", "none"]
+    assert sum("temperature" in item for item in luna) == 3
     assert all(item["reasoning_effort"] == "low" for item in terra)
     assert all("temperature" not in item for item in terra)
     offline = create_agent_models(_settings())

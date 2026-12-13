@@ -225,7 +225,9 @@ def critic(state: JobPilotState) -> dict[str, Any]:
     job = _selected(state)
     allowed, evidence = _job_prompt(job, "")
     user = f"subject={draft.get('subject')}\nbody={draft.get('body')}\nclaims={draft.get('claims')}\n{evidence}"
-    value, update = ask(state, "critic", CriticReport, "critic", user)
+    # הביקורת הראשונה מהירה. מודל כבד נכנס רק אחרי שטיוטה כבר נכשלה
+    role = "critic_deep" if int(state.get("rewrite_count") or 0) else "critic"
+    value, update = ask(state, role, CriticReport, "critic", user)
     if value is None:
         return {**update, "completed": ["critic"]}
     report = value.model_dump()
