@@ -26,6 +26,9 @@ def compose(state: JobPilotState) -> dict[str, Any]:
     # תקרת ריצה כבר כתבה את המשפט. לא דורסים אותו בחיבור
     if state.get("limit_hit"):
         return {"completed": ["compose"]}
+    # חידוד חיפוש כבר סגר את הכרטיס. אין מה להציג בתור הזה
+    if state.get("skip_reply"):
+        return {"answer": "", "completed": ["compose"]}
     notes = [str(item).strip() for item in (state.get("flow_notes") or []) if str(item).strip()]
     if not notes:
         return {"answer": _next_question(state), "completed": ["compose"]}

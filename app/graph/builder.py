@@ -36,6 +36,8 @@ _APPLY_KEYS = (
     "limit_hit",
     "model_calls",
     "cost_usd",
+    "flow_notes",
+    "skip_reply",
 )
 _SKILL_KEYS = ("skill_plan", "nlp_results", "errors", "completed", "answer", "limit_hit", "model_calls", "cost_usd")
 _LINK_KEYS = ("links", "errors", "completed", "answer", "limit_hit", "model_calls", "cost_usd")
@@ -115,6 +117,9 @@ def _wrap(subgraph: CompiledStateGraph[Any, Any, Any, Any], keys: Iterable[str],
         # ביטול בתוך המסלול חייב להגיע לניתוב, אחרת המסלול הבא יתחיל בכל זאת
         if "chain_stop" in out:
             projected["chain_stop"] = bool(out["chain_stop"])
+        # מחרוזת ריקה מוחקת בחירה קודמת כשהמשתמש ביטל או חידד את החיפוש
+        if "selected_job_id" in out:
+            projected["selected_job_id"] = str(out.get("selected_job_id") or "")
         return projected
 
     return node

@@ -24,6 +24,8 @@ class JobPilotState(TypedDict, total=False):
     flow_notes: list[str]
     # ביטול או מקור ריק עוצרים את המסלול הבא באותו תור
     chain_stop: bool
+    # סגירת כרטיס כדי לחדד חיפוש. התור הזה לא מוסיף הודעה למשתמש
+    skip_reply: bool
     profile_id: str
     # סיכום השיחה הזו. הצ'קפוינט שומר את ההודעות, והשדה הזה הוא התקציר למודל
     session_summary: str

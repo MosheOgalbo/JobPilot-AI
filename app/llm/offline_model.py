@@ -126,7 +126,8 @@ def _intent(text: str) -> dict[str, Any]:
     wants_skills = any(word in folded for word in ("skill", "מיומנות", "פער", "לשפר", "improve"))
     wants_links = any(word in folded for word in ("link", "course", "קישור", "קורס"))
     wants_apply = any(
-        word in folded for word in ("job", "backend", "draft", "letter", "משרה", "משרת", "מכתב", "הגש", "קורות")
+        word in folded
+        for word in ("job", "backend", "draft", "letter", "משרה", "משרת", "מכתב", "הגש", "קורות", "מועמדות", "טיוטה")
     )
     # שתי בקשות מפורשות. חיפוש משרה קודם כשצריך התאמה לפני הפער
     if wants_apply and wants_skills:

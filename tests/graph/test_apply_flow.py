@@ -229,6 +229,20 @@ def test_flat_edit_updates_the_draft_only() -> None:
     assert writers["tracker_upsert"].calls[0]["job_id"] == "1001"
 
 
+def test_compare_stays_on_the_selected_opening_and_writes_nothing() -> None:
+    """A comparison uses the job already picked. No draft is created."""
+    ports, writers = deps_for(intent("apply"), fit())
+    done = run(
+        ports,
+        "תשווה אותה לקורות החיים שלי",
+        thread_id="compare",
+        extra={"selected_job_id": "1001", "language": "he"},
+    )
+    assert writers["gmail_create_draft"].calls == []
+    assert "Northwind" in str(done[-1].get("answer") or "")
+    assert "__interrupt__" not in done[-1]
+
+
 def test_scripted_apply_transcript(capsys: object) -> None:
     """Print one apply conversation, including both interrupts."""
     ports, _writers = deps_for(intent("apply"), fit(), draft(), critic(True))

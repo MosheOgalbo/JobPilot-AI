@@ -14,13 +14,14 @@ from langgraph.types import Command
 from sqlalchemy import text
 
 from app.db.audit import list_audit
-from app.db.memory import MemoryPort, MemoryTurn, delete_memory, facts_from_state
+from app.db.memory import MemoryFact, MemoryPort, MemoryTurn, clip, delete_memory, facts_from_state
 from app.db.schema import apply_schema
 from app.db.session import connection
 from app.db.tracker import delete_applications
 from app.db.usage import UsagePort, delete_usage, resolve_profile_id
 from app.errors import ApprovalPendingError, InvalidDecisionsError, NoPendingApprovalError, ThreadNotFoundError
 from app.graph.builder import build_graph
+from app.graph.conversation import decision_for_card, is_constraint
 from app.graph.deps import GraphDeps, WritePort
 from app.graph.limits import begin_request, end_request
 from app.graph.session_lookup import clip_for_reply, names_a_task, repeated_answer
@@ -189,6 +190,22 @@ class JobPilotService:
         if snapshot.interrupts:
             raise ApprovalPendingError(thread_id)
         return thread_id
+
+    async def spoken_resume(self, thread_id: str | None, message: str) -> dict[str, Any] | None:
+        """A chat line that answers the open card. None means the card still blocks a new run."""
+        if not thread_id or not message.strip():
+            return None
+        try:
+            snapshot = await self._require(thread_id)
+        except ThreadNotFoundError:
+            return None
+        if not snapshot.interrupts:
+            return None
+        return decision_for_card(message, _interrupt_value(snapshot.interrupts))
+
+    async def release_paused(self, thread_id: str) -> None:
+        """Close a stale card so the same thread can search again. No reply is shown."""
+        await self.graph.ainvoke(Command(resume={"type": "cancel", "refine": True}), _config(thread_id))
 
     async def prepare_resume(self, thread_id: str, decision: dict[str, Any]) -> None:
         """Refuse a resume that does not match the card that is waiting."""
@@ -360,6 +377,9 @@ class JobPilotService:
         user_text = _message_of(payload)
         answer = str(values.get("answer") or "")
         facts = facts_from_state(profile_id, thread_id, values)
+        # אילוץ חיפוש נשמר כהעדפה, כדי שהתור הבא לא יבקש אותו שוב
+        if is_constraint(user_text):
+            facts.append(MemoryFact(profile_id, "search_constraint", "preference", clip(user_text), thread_id))
         if not user_text and not answer and not facts:
             return
         self._memory.remember_turn(
@@ -420,8 +440,14 @@ class JobPilotService:
             payload["user_memory"] = recalled.lines
         return payload
 
-    def resume_payload(self, decision: dict[str, Any]) -> Command:
-        """Continue the same thread with the card decision."""
+    def resume_payload(self, decision: dict[str, Any], message: str = "") -> Command:
+        """Continue the same thread with the card decision.
+
+        The spoken line is not written into state before resume: the paused node
+        runs again up to ``interrupt()``, and a new user line would look like the
+        original request.
+        """
+        del message
         return Command(resume=decision)
 
     async def state(self, thread_id: str) -> dict[str, Any]:

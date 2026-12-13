@@ -77,5 +77,8 @@ def respond(state: JobPilotState) -> dict[str, Any]:
     """Turn the flow answer into the message the user sees."""
     from langchain_core.messages import AIMessage
 
+    # התור השקט רק סוגר כרטיס. ההודעה הבאה היא זאת שתוצג
+    if state.get("skip_reply"):
+        return {"skip_reply": False, "answer": "", "completed": ["respond"]}
     answer = state.get("answer") or t("status.clarify", language_of(state))
     return {"messages": [AIMessage(content=answer)], "answer": answer, "completed": ["respond"]}

@@ -27,6 +27,7 @@ class ChatStart:
     lang: Lang
     run_id: str
     profile_id: str
+    resume_decision: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -113,9 +114,27 @@ async def chat_gate(
     profile_id = request_profile(request, settings, body.user_id)
     if not limiter.allow(bucket_key(request, profile_id)):
         raise RateLimitError()
-    thread_id = await service.prepare_chat(body.thread_id)
+    paused_id = body.thread_id or ""
+    spoken = await service.spoken_resume(paused_id, body.message) if paused_id else None
+    resume_decision = None
+    if spoken is not None and spoken.get("refine"):
+        # הכרטיס הישן נסגר כאן. הזרם עצמו הוא החיפוש עם האילוץ החדש
+        await service.release_paused(paused_id)
+        thread_id = paused_id
+    elif spoken is not None:
+        thread_id = paused_id
+        resume_decision = {key: value for key, value in spoken.items() if key != "refine"}
+    else:
+        thread_id = await service.prepare_chat(body.thread_id)
     lang = request_lang(request, settings, body.lang, body.message)
-    return ChatStart(thread_id=thread_id, body=body, lang=lang, run_id=uuid.uuid4().hex, profile_id=profile_id)
+    return ChatStart(
+        thread_id=thread_id,
+        body=body,
+        lang=lang,
+        run_id=uuid.uuid4().hex,
+        profile_id=profile_id,
+        resume_decision=resume_decision,
+    )
 
 
 async def resume_gate(

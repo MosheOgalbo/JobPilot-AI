@@ -12,11 +12,19 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import interrupt
 
 from app.errors import JobPilotError
+from app.graph.conversation import (
+    is_constraint,
+    is_fit_question,
+    keeps_current_opening,
+    ordinal_job_id,
+    search_text,
+)
 from app.graph.limits import limit_reason, limit_update, remaining_calls
 from app.graph.nodes.approval import approved_write_call, build_preview, rejection_answer
 from app.graph.nodes.common import ask, deps, invoke_prepared, language_of, last_user_text, model_messages
 from app.graph.routing import route_after_critic, route_after_escalate, route_after_select
 from app.graph.scoring import fit_score
+from app.graph.session_lookup import earlier_user_lines
 from app.graph.state import JobPilotState
 from app.guardrails.evidence_validator import experience_citations
 from app.guardrails.untrusted import wrap_untrusted
@@ -58,9 +66,7 @@ def build_apply_flow() -> CompiledStateGraph[Any, Any, Any, Any]:
 _SHORTLIST = 6
 _FIT_WORKERS = 4
 # מודל עם איטרטור תשובות אחד נשאר סדרתי, אחרת סדר הראיות בבדיקה מתהפך
-_SEQUENTIAL_MODELS = frozenset(
-    {"ScriptedChatModel", "FailingChatModel", "OfflineDemoModel", "GenericFakeChatModel"}
-)
+_SEQUENTIAL_MODELS = frozenset({"ScriptedChatModel", "FailingChatModel", "OfflineDemoModel", "GenericFakeChatModel"})
 _WORD = re.compile(r"[A-Za-z\u0590-\u05FF0-9]{3,}")
 _STOP = frozenset(
     {
@@ -100,8 +106,18 @@ def collect_jobs(state: JobPilotState) -> dict[str, Any]:
             "chain_stop": True,
             "completed": ["collect_jobs"],
         }
+    current = last_user_text(state)
+    # משרה שכבר נבחרה נשארת כשהשאלה היא עליה, לא על לוח חדש
+    if keeps_current_opening(current):
+        chosen = str(state.get("selected_job_id") or "")
+        held = [item for item in jobs if chosen and str(item.get("job_id") or "") == chosen]
+        if held:
+            return {"jobs": held, "chain_stop": False, "completed": ["collect_jobs"]}
+    earlier = earlier_user_lines(list(state.get("messages") or []))
+    request = search_text(current, earlier)
+    required = current if is_constraint(current) else ""
     # משרה בלי מילה משותפת לא נשלחת למודל, גם כשהרשימה קצרה משישה
-    picked = _shortlist(jobs, last_user_text(state))
+    picked = _shortlist(jobs, request, required=required)
     if not picked:
         return {
             "jobs": [],
@@ -109,7 +125,7 @@ def collect_jobs(state: JobPilotState) -> dict[str, Any]:
             "chain_stop": True,
             "completed": ["collect_jobs"],
         }
-    return {"jobs": picked, "completed": ["collect_jobs"]}
+    return {"jobs": picked, "chain_stop": False, "completed": ["collect_jobs"]}
 
 
 def fit_analyst(state: JobPilotState) -> dict[str, Any]:
@@ -117,16 +133,8 @@ def fit_analyst(state: JobPilotState) -> dict[str, Any]:
     if state.get("limit_hit") or not state.get("jobs"):
         return {}
     running = cast(JobPilotState, dict(state))
-    known = {
-        str(item.get("job_id") or "")
-        for item in state.get("job_fits") or []
-        if str(item.get("job_id") or "")
-    }
-    pending = [
-        job
-        for job in state.get("jobs") or []
-        if str(job.get("job_id") or "") not in known
-    ]
+    known = {str(item.get("job_id") or "") for item in state.get("job_fits") or [] if str(item.get("job_id") or "")}
+    pending = [job for job in state.get("jobs") or [] if str(job.get("job_id") or "") not in known]
     if not pending:
         return {"job_fits": [], "completed": ["fit_analyst"]}
     model = deps().model_for("fit_analyst")
@@ -145,7 +153,7 @@ def fit_analyst(state: JobPilotState) -> dict[str, Any]:
         if update.get("limit_hit"):
             break
     fits.sort(key=_fit_rank, reverse=True)
-    return {**update, "job_fits": fits, "completed": ["fit_analyst"]}
+    return {**update, **_compare_stop(running, fits), "job_fits": fits, "completed": ["fit_analyst"]}
 
 
 def select_job(state: JobPilotState) -> dict[str, Any]:
@@ -162,8 +170,25 @@ def select_job(state: JobPilotState) -> dict[str, Any]:
     ]
     # הציון הגבוה ראשון, כדי שהבחירה הראשונה במסך תהיה ההתאמה הטובה
     cards.sort(key=_card_score, reverse=True)
+    # «הראשונה» בהודעה הזו היא הבחירה. אין כרטיס שני
+    named = ordinal_job_id(last_user_text(state), cards)
+    held = str(state.get("selected_job_id") or "")
+    same_opening = any(str(item.get("job_id") or "") == held for item in cards)
+    if not named and held and same_opening and keeps_current_opening(last_user_text(state)):
+        named = held
+    if named:
+        return {"selected_job_id": named, "chain_stop": False, "completed": ["select_job"]}
     # הרשימה היא תצוגה. אין קריאה לכלי לפני ההמתנה
     choice = interrupt({"type": "select_job", "jobs": cards, "allowed_decisions": ["select", "cancel"]})
+    # חידוד חיפוש סוגר את הכרטיס בלי להציג «עצרתי»
+    if isinstance(choice, dict) and choice.get("refine"):
+        return {
+            "selected_job_id": "",
+            "flow_notes": [],
+            "chain_stop": True,
+            "skip_reply": True,
+            "completed": ["select_job"],
+        }
     if not isinstance(choice, dict) or choice.get("type") == "cancel" or not choice.get("job_id"):
         return {
             "selected_job_id": "",
@@ -299,10 +324,25 @@ async def approve_draft(state: JobPilotState, config: RunnableConfig) -> dict[st
 
 
 def _after_fit(state: JobPilotState) -> str:
-    """No openings or a stopped run never reaches the picker."""
-    if state.get("limit_hit") or not state.get("jobs"):
+    """No openings, a comparison, or a stopped run never reaches the picker."""
+    if state.get("limit_hit") or state.get("chain_stop") or not state.get("jobs"):
         return "end"
     return "select_job"
+
+
+def _compare_stop(state: JobPilotState, fits: list[dict[str, Any]]) -> dict[str, Any]:
+    """Answer a comparison from the score already stored. No new shortlist."""
+    if not is_fit_question(last_user_text(state)) or not str(state.get("selected_job_id") or ""):
+        return {}
+    company = str(_selected(state).get("company") or "")
+    met = 0
+    for fit in fits:
+        requirements = fit.get("requirements") or []
+        met = sum(1 for item in requirements if isinstance(item, dict) and item.get("status") == "met")
+    return {
+        "answer": t("summary.fit", language_of(state), company=company, met=met),
+        "chain_stop": True,
+    }
 
 
 def _selected(state: JobPilotState) -> dict[str, Any]:
@@ -338,19 +378,24 @@ def _job_prompt(job: dict[str, Any], extra: str) -> tuple[set[str], str]:
     return allowed, user
 
 
-def _shortlist(jobs: list[dict[str, Any]], request: str) -> list[dict[str, Any]]:
+def _shortlist(jobs: list[dict[str, Any]], request: str, required: str = "") -> list[dict[str, Any]]:
     """Keep openings that share words with the request or the profile, at most six."""
     profile = _profile_text(request)
     wanted = _tokens(request) | _tokens(profile)
+    needed = _tokens(required)
     # בלי מילת חיפוש אין מה לסנן. נשארת תקרה, לא כל הלוח
-    if not wanted:
+    if not wanted and not needed:
         return jobs[:_SHORTLIST]
     matched: list[tuple[int, int, dict[str, Any]]] = []
     for index, job in enumerate(jobs):
         title = _tokens(str(job.get("title") or ""))
-        body = _tokens(str(job.get("description") or ""))
+        body = _tokens(" ".join(str(job.get(key) or "") for key in ("company", "location", "description")))
+        covered = title | body
+        # אילוץ כמו עיר חייב להופיע במשרה. מילות החיפוש הקודם לבדן לא מספיקות
+        if needed and not (needed & covered):
+            continue
         score = 3 * len(wanted & title) + len(wanted & body)
-        if score > 0:
+        if score > 0 or (needed and needed & covered):
             matched.append((score, index, job))
     if len(matched) <= _SHORTLIST:
         # הסדר המקורי נשמר, כדי שתשובות מודל סדרתי יישארו על המשרה הנכונה
@@ -427,7 +472,7 @@ def _fit_parallel(state: JobPilotState, pending: list[dict[str, Any]]) -> dict[s
     if stop:
         update.update(limit_update(projected, stop))
     fits.sort(key=_fit_rank, reverse=True)
-    return {**update, "job_fits": fits, "completed": ["fit_analyst"]}
+    return {**update, **_compare_stop(state, fits), "job_fits": fits, "completed": ["fit_analyst"]}
 
 
 def _parallel_stop(
@@ -457,8 +502,16 @@ def _map_ordered(items: list[Any], fn: Any, workers: int) -> list[Any]:
 
 
 def _tokens(text: str) -> set[str]:
-    """Meaningful words. Short words and search filler are dropped."""
-    return {word.casefold() for word in _WORD.findall(text) if word.casefold() not in _STOP}
+    """Meaningful words. A Hebrew prefix is also kept as the bare word."""
+    words = {word.casefold() for word in _WORD.findall(text) if word.casefold() not in _STOP}
+    loose = set(words)
+    for word in words:
+        # ב/ל/מ/ה/ו בהתחלה: «בחיפה» צריך לפגוש משרה שכתוב בה «חיפה»
+        if len(word) > 3 and word[0] in "בלמהו":
+            stem = word[1:]
+            if len(stem) >= 3 and stem not in _STOP:
+                loose.add(stem)
+    return loose
 
 
 def _job_query(job: dict[str, Any]) -> str:

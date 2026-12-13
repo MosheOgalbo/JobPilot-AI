@@ -142,6 +142,31 @@ def test_chat_interrupts_then_resume_writes_once() -> None:
         assert len(writers["gmail_create_draft"].calls) == 1
 
 
+def test_a_spoken_first_job_selects_and_approval_still_does_not_send() -> None:
+    """'the first one' answers the card. 'approve the draft' writes once and does not send."""
+    client, writers, _wiped = _client()
+    with client:
+        first = client.post("/api/chat", json={"message": "Find a backend job", "lang": "en"})
+        interrupt = next(data for name, data in parse_sse(first.text) if name == "interrupt")
+        thread_id = interrupt["thread_id"]
+        spoken = client.post(
+            "/api/chat",
+            json={"message": "the first one", "thread_id": thread_id, "lang": "en"},
+        )
+        assert spoken.status_code == 200
+        card = next(data for name, data in parse_sse(spoken.text) if name == "interrupt")
+        assert card["type"] == "approve_draft"
+        assert writers["gmail_create_draft"].calls == []
+        finished = client.post(
+            "/api/chat",
+            json={"message": "approve the draft", "thread_id": thread_id, "lang": "en"},
+        )
+        done = next(data for name, data in parse_sse(finished.text) if name == "done")
+        assert "not sent" in done["answer"].lower()
+        assert len(writers["gmail_create_draft"].calls) == 1
+        assert all("send" not in tool for tool in writers)
+
+
 def test_errors_follow_the_request_language() -> None:
     """The code stays English. The sentence follows Accept-Language."""
     client, _writers, _wiped = _client()

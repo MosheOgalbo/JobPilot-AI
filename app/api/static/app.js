@@ -301,7 +301,10 @@ async function readStream(response) {
         if (parsed.data.question) addBubble("assistant", parsed.data.question);
         showCard(parsed.data);
       }
-      if (parsed.event === "done") answer = parsed.data.answer || answer;
+      if (parsed.event === "done") {
+        hideCard();
+        answer = parsed.data.answer || answer;
+      }
       if (parsed.event === "error") addBubble("assistant", parsed.data.message || text("error.internal"));
     });
   }
