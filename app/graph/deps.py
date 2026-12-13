@@ -39,6 +39,7 @@ class GraphDeps:
     agents: dict[str, BaseChatModel] = field(default_factory=dict)
     list_jobs: ReadJobs = field(default_factory=lambda: lambda: [])
     search_evidence: ReadEvidence = field(default_factory=lambda: lambda _query: [])
+    search_jobs: ReadEvidence = field(default_factory=lambda: lambda _query: [])
     web_search: ReadSearch = field(
         default_factory=lambda: lambda _query: {"results": [], "notice": "search unavailable"}
     )

@@ -29,6 +29,7 @@ links: a URL or a course.
 people: a message to a person.
 A greeting or chat that is not a search task is none of these. Set confidence below the threshold.
 Fill company, role, location, job_id, and skill only when the user actually named them.
+A job request with no role leaves role empty. A place request with no city leaves location empty.
 follow_up is null unless a second task was explicit. It must be a different intent.
 
 ## 7. Workflow

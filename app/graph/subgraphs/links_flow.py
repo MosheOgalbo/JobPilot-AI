@@ -1,4 +1,4 @@
-"""Search the web, then drop links that do not answer. A search failure is a notice, not a crash."""
+"""Search the evidence bank, then Tavily only when the bank has no link."""
 
 from __future__ import annotations
 
@@ -24,26 +24,28 @@ def build_links_flow() -> CompiledStateGraph[Any, Any, Any, Any]:
 
 
 def link_finder(state: JobPilotState) -> dict[str, Any]:
-    """Search the web, and keep an http URL that is already written in the evidence bank."""
+    """Use a URL already in the bank. Call the web only when the bank has none."""
     lang = language_of(state)
     query = last_user_text(state)
-    # קטע מהבנק בלי כתובת אתר הוא לא קישור, ולכן החיפוש ברשת רץ תמיד
     rows = _bank_urls(deps().search_evidence(query))
-    found = deps().web_search(query)
-    notice = str(found.get("notice") or "") if isinstance(found, dict) else ""
-    source = str(found.get("provider") or "web_search") if isinstance(found, dict) else "web_search"
-    web_rows = found.get("results") if isinstance(found, dict) else []
-    seen = {row["url"] for row in rows}
-    if isinstance(web_rows, list):
-        for item in web_rows:
-            if not isinstance(item, dict):
-                continue
-            url = str(item.get("url") or "")
-            if not url.startswith("http") or url in seen:
-                continue
-            seen.add(url)
-            # הכותרת מוצגת למשתמש כפי שהגיעה. היא לא נשלחת למודל
-            rows.append({"url": url, "title": str(item.get("title") or ""), "source": source})
+    notice = ""
+    # יש קישור בבנק: לא קוראים ל-Tavily
+    if not rows:
+        found = deps().web_search(query)
+        notice = str(found.get("notice") or "") if isinstance(found, dict) else ""
+        source = str(found.get("provider") or "web_search") if isinstance(found, dict) else "web_search"
+        web_rows = found.get("results") if isinstance(found, dict) else []
+        seen = {row["url"] for row in rows}
+        if isinstance(web_rows, list):
+            for item in web_rows:
+                if not isinstance(item, dict):
+                    continue
+                url = str(item.get("url") or "")
+                if not url.startswith("http") or url in seen:
+                    continue
+                seen.add(url)
+                # הכותרת מוצגת למשתמש כפי שהגיעה. היא לא נשלחת למודל
+                rows.append({"url": url, "title": str(item.get("title") or ""), "source": source})
     checked = deps().validate_links([row["url"] for row in rows])
     ok = set(checked.get("ok") or [])
     links = [

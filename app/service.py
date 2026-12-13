@@ -33,7 +33,9 @@ from app.mcp.approval_token import PostgresApprovalStore
 from app.mcp.client import LoadedTools
 from app.observability.run_recorder import JsonlRunSink, RunRecord
 from app.rag.documents import store_client_document
+from app.rag.ingest import index_jobs
 from app.rag.retriever import search_evidence
+from app.rag.retriever import search_jobs as retrieve_jobs
 from app.rag.store import delete_documents
 from app.settings import Settings
 from app.tools.greenhouse import list_all_openings
@@ -124,8 +126,22 @@ def runtime_deps(settings: Settings, loaded: LoadedTools) -> GraphDeps:
             for hit in found.hits
         ]
 
+    def indexed_jobs(query: str) -> list[dict[str, Any]]:
+        # האינדקס קודם. כשל בשליפה לא חוסם את Tavily
+        try:
+            index_jobs(settings)
+            found = retrieve_jobs(query, settings)
+        except Exception as exc:
+            logger.warning("job retrieval failed type=%s", type(exc).__name__)
+            return []
+        return [
+            {"evidence_id": hit.evidence_id, "score": hit.score, "text": hit.text, "source": hit.source}
+            for hit in found.hits
+        ]
+
     def search(query: str) -> dict[str, Any]:
-        return dict(web_search(query, settings))
+        # אחרי ה-RAG רק Tavily. Exa נשאר לסדר הספקים כשלא מבקשים ספק אחד
+        return dict(web_search(query, settings, providers=["tavily"]))
 
     def links(urls: list[str]) -> dict[str, list[str]]:
         return validate_links(urls, timeout=settings.link_check_timeout_seconds)
@@ -139,6 +155,7 @@ def runtime_deps(settings: Settings, loaded: LoadedTools) -> GraphDeps:
         agents=agents,
         list_jobs=jobs,
         search_evidence=evidence,
+        search_jobs=indexed_jobs,
         web_search=search,
         validate_links=links,
         writes=writes,

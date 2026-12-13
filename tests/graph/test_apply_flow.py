@@ -103,6 +103,16 @@ def test_critic_escalates_after_two_rewrites() -> None:
     assert steps[2]["answer"] == "Stopped. Nothing was saved."
 
 
+def test_a_job_request_without_a_role_asks_before_search() -> None:
+    """A bare job request asks which role. It does not open the board yet."""
+    ports, writers = deps_for(intent("apply", 0.95))
+    paused = run(ports, "מצא לי משרה")[0]
+    card = _card(paused)
+    assert card["type"] == "clarify"
+    assert card["question"] == "איזה תפקיד לחפש?"
+    assert writers["gmail_create_draft"].calls == []
+
+
 def test_low_confidence_asks_before_a_flow() -> None:
     """The first pause is a question. The second intent is what gets routed."""
     ports, writers = deps_for(
@@ -146,6 +156,44 @@ def test_every_opening_is_scored_and_the_model_sees_evidence_text() -> None:
     assert "<evidence>" in seen
     assert "Built a FastAPI service in 2024." in seen
     assert [item["job_id"] for item in _card(paused)["jobs"]] == ["high", "low"]
+
+
+def test_job_search_uses_the_index_before_tavily() -> None:
+    """A ranked opening skips Tavily. An empty index is what calls the web."""
+    from langchain_core.messages import HumanMessage
+
+    from app.graph.nodes.common import bind_deps
+    from app.graph.subgraphs.apply_flow import collect_jobs
+
+    openings = [
+        {"job_id": "2002", "title": "מהנדסת נתונים", "company": "Cedar", "description": "חיפה"},
+        {"job_id": "be", "title": "Backend engineer", "description": "Python"},
+    ]
+    web_calls: list[str] = []
+
+    def web(query: str) -> dict[str, object]:
+        web_calls.append(query)
+        return {
+            "provider": "tavily",
+            "results": [{"title": "Remote backend", "url": "https://example.com/backend", "snippet": "Python"}],
+        }
+
+    ports, _writers = deps_for(
+        list_jobs=lambda: openings,
+        search_jobs=lambda _query: [{"source": "civil-service#2002", "text": "חיפה", "evidence_id": "abc"}],
+        web_search=web,
+    )
+    bind_deps(ports)
+    ranked = collect_jobs({"messages": [HumanMessage(content="מצא משרת נתונים")]})
+    assert [item["job_id"] for item in ranked["jobs"]] == ["2002"]
+    assert web_calls == []
+
+    ports.search_jobs = lambda _query: []
+    bind_deps(ports)
+    fallback = collect_jobs({"messages": [HumanMessage(content="מצא משרת נתונים")]})
+    assert web_calls == ["מצא משרת נתונים"]
+    assert fallback["jobs"][0]["source"] == "tavily"
+    assert fallback["jobs"][0]["url"] == "https://example.com/backend"
 
 
 def test_a_short_board_drops_openings_that_share_no_words() -> None:

@@ -21,12 +21,14 @@ def web_search(
     settings: Settings,
     *,
     fetch: Fetch | None = None,
+    providers: list[str] | None = None,
 ) -> dict[str, object]:
     """Search in ``SEARCH_PROVIDER_ORDER``. Skip a provider that has no key."""
     raise_if_planned("web_search")
     call = fetch or _post_json
     notices: list[str] = []
-    for name in settings.search_provider_order:
+    names = providers if providers is not None else list(settings.search_provider_order)
+    for name in names:
         key = _key(settings, name)
         if key is None:
             notices.append(f"{name} skipped: no key")

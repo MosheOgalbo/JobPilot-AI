@@ -78,6 +78,7 @@
   "status.needs_evidence": "There is no evidence in the profile for this claim, so it stays out.",
   "clarify.ask_role": "Which role should I look for?",
   "clarify.ask_location": "Which city or region should I use?",
+  "clarify.ask_skill": "Which skill gap should I check?",
   "summary.fit": "Fit for {company}: {met} requirements are covered.",
   "summary.gaps": "{count} skill gaps. The estimate is about {hours} hours.",
   "draft.created": "Draft created for {company} (not sent).",

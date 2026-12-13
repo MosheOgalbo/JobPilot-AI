@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, cast
 
 from langchain_core.runnables import RunnableConfig
@@ -13,6 +14,65 @@ from app.graph.session_lookup import clip_for_reply, earlier_user_lines, names_a
 from app.graph.state import JobPilotState
 from app.i18n.catalog import t
 from app.schemas.intent import Intent
+
+_TOKEN = re.compile(r"[A-Za-z\u0590-\u05FF0-9]{3,}")
+# מילים של בקשה בלי נושא. "backend" או "חיפה" לא נמצאות כאן
+_GENERIC = frozenset(
+    {
+        "מצא",
+        "משרה",
+        "משרות",
+        "משרת",
+        "עבודה",
+        "חפש",
+        "חיפוש",
+        "בבקשה",
+        "אפשר",
+        "רוצה",
+        "אני",
+        "בשבילי",
+        "find",
+        "job",
+        "jobs",
+        "role",
+        "work",
+        "please",
+        "want",
+        "looking",
+        "search",
+        "the",
+        "and",
+        "for",
+        "with",
+        "some",
+        "פער",
+        "פערים",
+        "מיומנות",
+        "skills",
+        "skill",
+        "gap",
+        "gaps",
+    }
+)
+_VAGUE_PLACE = ("באזור", "קרוב לבית", "לידי", "nearby", "around here", "somewhere")
+
+
+def missing_detail(intent: Intent, text: str, *, selected_job_id: str = "", threshold: float = 0.7) -> str:
+    """The one missing fact to ask. Empty when the message is already specific enough."""
+    # ביטחון נמוך נשאל במשפט הכללי. כאן רק כוונה ברורה שחסר בה פרט
+    if intent.confidence < threshold:
+        return ""
+    # המשך על משרה שכבר נבחרה לא פותח חיפוש חדש
+    if selected_job_id.strip() and not names_a_task(text):
+        return ""
+    specific = [token for token in _TOKEN.findall(text) if token.casefold() not in _GENERIC]
+    if intent.intent == "apply" and not any((intent.role, intent.job_id, intent.company)) and not specific:
+        return "role"
+    if intent.intent == "apply" and any(phrase in text.casefold() for phrase in _VAGUE_PLACE) and not intent.location:
+        return "location"
+    if intent.intent == "skills" and not intent.skill and not specific and not selected_job_id.strip():
+        return "skill"
+    return ""
 
 
 def supervisor_request(state: JobPilotState) -> str:
@@ -41,14 +101,22 @@ def supervisor(state: JobPilotState, config: RunnableConfig) -> dict[str, Any]:
     value, update = ask(merged, "supervisor", Intent, "supervisor", supervisor_request(merged))
     # תקרה שנחצתה כבר כתבה תשובה. לא מוחקים אותה ולא פותחים תוכנית
     if not isinstance(value, Intent) or update.get("limit_hit"):
-        return {**stamp, **update, "completed": ["supervisor"]}
+        return {**stamp, **update, "clarify_topic": "", "completed": ["supervisor"]}
     # מתחת לסף אין תוכנית. הניתוב שואל במקום להריץ מסלול
     threshold = float(merged.get("intent_threshold") or 0.7)
-    plan = build_plan(value) if value.confidence >= threshold else []
+    topic = missing_detail(
+        value,
+        last_user_text(merged),
+        selected_job_id=str(merged.get("selected_job_id") or ""),
+        threshold=threshold,
+    )
+    # פרט חסר עוצר את התוכנית. השאלה נבחרת בצומת ההבהרה
+    plan = build_plan(value) if value.confidence >= threshold and not topic else []
     return {
         **stamp,
         **update,
         "intent": value.model_dump(),
+        "clarify_topic": topic,
         "plan": plan,
         "plan_step": 0,
         "flow_notes": [],
@@ -61,7 +129,14 @@ def supervisor(state: JobPilotState, config: RunnableConfig) -> dict[str, Any]:
 def clarify(state: JobPilotState) -> dict[str, Any]:
     """Ask one question. The answer comes back as the next user message."""
     # רק טקסט. אין קריאת כלי לפני ה-interrupt, והשורה הזו רצה שוב ב-resume
-    question = t("clarify.question", language_of(state), text=clip_for_reply(last_user_text(state)))
+    topic = str(state.get("clarify_topic") or "")
+    key = {"role": "clarify.ask_role", "location": "clarify.ask_location", "skill": "clarify.ask_skill"}.get(topic)
+    # נושא ידוע שחסר בו פרט שואל את הפרט. בלי נושא נשארת שאלת הכוונה
+    question = (
+        t(key, language_of(state))
+        if key
+        else t("clarify.question", language_of(state), text=clip_for_reply(last_user_text(state)))
+    )
     answer = interrupt({"type": "clarify", "question": question, "allowed_decisions": ["answer"]})
     # ה-API שולח value. בדיקות ישנות שולחות מחרוזת או text.
     if isinstance(answer, str):
@@ -70,7 +145,7 @@ def clarify(state: JobPilotState) -> dict[str, Any]:
         text = str(answer.get("text") or answer.get("value") or "")
     else:
         text = str(answer)
-    return {"messages": [human(text)], "completed": ["clarify"]}
+    return {"messages": [human(text)], "clarify_topic": "", "completed": ["clarify"]}
 
 
 def respond(state: JobPilotState) -> dict[str, Any]:

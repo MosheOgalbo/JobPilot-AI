@@ -26,6 +26,20 @@ def test_an_injection_stays_under_the_clarify_line() -> None:
     assert parsed.confidence < 0.7
 
 
+def test_a_clear_job_request_without_a_role_still_asks() -> None:
+    """Confidence does not skip the question when the user never named a role."""
+    from app.graph.nodes.supervisor import missing_detail
+
+    bare = Intent(intent="apply", confidence=0.95)
+    named = Intent(intent="apply", confidence=0.95, role="backend")
+    assert missing_detail(bare, "מצא לי משרה") == "role"
+    assert missing_detail(named, "מצא לי משרה") == ""
+    assert missing_detail(bare, "Find a backend job") == ""
+    assert missing_detail(Intent(intent="apply", confidence=0.95), "backend nearby") == "location"
+    assert missing_detail(Intent(intent="apply", confidence=0.4), "מצא לי משרה") == ""
+    assert route_by_intent({"intent": {"intent": "apply", "confidence": 0.95}, "clarify_topic": "role"}) == "clarify"
+
+
 def test_low_confidence_and_a_missing_intent_clarify() -> None:
     """Below 0.7 asks a question. Each known intent names its flow."""
     assert route_by_intent({}) == "clarify"

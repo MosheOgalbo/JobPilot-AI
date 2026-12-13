@@ -26,6 +26,9 @@ def route_by_intent(state: JobPilotState) -> str:
     # תקרה שנפרצה חשובה יותר מניתוב. התשובה כבר מתורגמת
     if state.get("limit_hit"):
         return "respond"
+    # הכוונה ברורה, אבל חסר תפקיד, מקום, או פער. שואלים לפני המסלול
+    if str(state.get("clarify_topic") or "").strip():
+        return "clarify"
     parsed = intent_view(state.get("intent"))
     threshold = float(state.get("intent_threshold") or 0.7)
     # אין סיווג, או ביטחון מתחת לסף: שואלים, לא מנחשים

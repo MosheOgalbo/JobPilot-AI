@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, cast
+from urllib.parse import urlparse
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
@@ -116,8 +118,12 @@ def collect_jobs(state: JobPilotState) -> dict[str, Any]:
     earlier = earlier_user_lines(list(state.get("messages") or []))
     request = search_text(current, earlier)
     required = current if is_constraint(current) else ""
-    # משרה בלי מילה משותפת לא נשלחת למודל, גם כשהרשימה קצרה משישה
-    picked = _shortlist(jobs, request, required=required)
+    # קודם האינדקס. Tavily נכנס רק כשאין בו משרה שעומדת באילוץ
+    picked = _prefer(_jobs_from_rag(jobs, request), request, required)
+    if not picked:
+        picked = _prefer(_jobs_from_web(request), request, required)
+    if not picked:
+        picked = _shortlist(jobs, request, required=required)
     if not picked:
         return {
             "jobs": [],
@@ -378,6 +384,88 @@ def _job_prompt(job: dict[str, Any], extra: str) -> tuple[set[str], str]:
     if extra:
         user = f"{user}\n{extra}"
     return allowed, user
+
+
+def _prefer(found: list[dict[str, Any]], request: str, required: str) -> list[dict[str, Any]]:
+    """Keep a RAG or Tavily list. A constraint still has to appear in the opening."""
+    if not found:
+        return []
+    if not required:
+        return found[:_SHORTLIST]
+    allowed = {str(item.get("job_id") or "") for item in _shortlist(found, request, required=required)}
+    return [item for item in found if str(item.get("job_id") or "") in allowed][:_SHORTLIST]
+
+
+def _jobs_from_rag(jobs: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
+    """Openings the job index ranked. An unknown id is still a card, not a miss."""
+    if not query.strip():
+        return []
+    hits = deps().search_jobs(query)
+    by_id = {str(item.get("job_id") or ""): item for item in jobs}
+    picked: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for hit in hits:
+        if not isinstance(hit, dict):
+            continue
+        source = str(hit.get("source") or "")
+        job_id = source.rsplit("#", 1)[-1] if "#" in source else str(hit.get("evidence_id") or "")
+        if not job_id or job_id in seen:
+            continue
+        seen.add(job_id)
+        opening = by_id.get(job_id)
+        if opening is not None:
+            picked.append(opening)
+            continue
+        text = str(hit.get("text") or "").strip()
+        if not text:
+            continue
+        company = source.split("#", 1)[0] if "#" in source else "rag"
+        picked.append(
+            {
+                "job_id": job_id,
+                "title": job_id,
+                "company": company,
+                "url": "",
+                "source": "rag",
+                "description": text if "<<<UNTRUSTED" in text else wrap_untrusted("job_posting", text),
+            }
+        )
+    return picked[:_SHORTLIST]
+
+
+def _jobs_from_web(query: str) -> list[dict[str, Any]]:
+    """Tavily pages, only after the index returned nothing."""
+    if not query.strip():
+        return []
+    found = deps().web_search(query)
+    if not isinstance(found, dict):
+        return []
+    provider = str(found.get("provider") or "tavily")
+    rows = found.get("results")
+    if not isinstance(rows, list):
+        return []
+    picked: list[dict[str, Any]] = []
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "")
+        if not url.startswith("http"):
+            continue
+        snippet = str(item.get("snippet") or "")
+        host = urlparse(url).netloc.removeprefix("www.")
+        picked.append(
+            {
+                "job_id": hashlib.sha256(url.encode()).hexdigest()[:12],
+                "title": str(item.get("title") or url),
+                "company": host,
+                "url": url,
+                "source": provider,
+                "description": snippet if "<<<UNTRUSTED" in snippet else wrap_untrusted(provider, snippet),
+            }
+        )
+        if len(picked) >= _SHORTLIST:
+            break
+    return picked
 
 
 def _shortlist(jobs: list[dict[str, Any]], request: str, required: str = "") -> list[dict[str, Any]]:

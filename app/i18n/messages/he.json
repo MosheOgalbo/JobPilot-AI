@@ -78,6 +78,7 @@
   "status.needs_evidence": "אין ראיה מהפרופיל לטענה הזו, אז היא נשארת בחוץ.",
   "clarify.ask_role": "איזה תפקיד לחפש?",
   "clarify.ask_location": "באיזו עיר או אזור לחפש?",
+  "clarify.ask_skill": "איזה פער לבדוק?",
   "summary.fit": "התאמה ל-{company}: {met} דרישות מכוסות.",
   "summary.gaps": "יש {count} פערי מיומנות. ההערכה היא כ-{hours} שעות.",
   "draft.created": "נוצרה טיוטה עבור {company} (לא נשלחה).",

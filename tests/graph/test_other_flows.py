@@ -66,14 +66,14 @@ def test_skills_plan_keeps_only_validated_links() -> None:
     assert web_calls == ["Kubernetes"]
 
 
-def test_a_bank_url_is_kept_and_the_web_is_still_searched() -> None:
-    """A URL inside the bank stays. The web search still runs, so a job link is not replaced by the CV."""
+def test_a_bank_url_is_kept_and_tavily_is_not_called() -> None:
+    """A URL inside the bank is the answer. Tavily runs only when the bank has no link."""
     calls: list[str] = []
 
     def web(query: str) -> dict[str, object]:
         calls.append(query)
         return {
-            "provider": "fixture",
+            "provider": "tavily",
             "notice": "",
             "results": [{"title": "course", "url": "https://example.com/course"}],
         }
@@ -90,12 +90,9 @@ def test_a_bank_url_is_kept_and_the_web_is_still_searched() -> None:
         web_search=web,
     )
     done = run(ports, "FastAPI docs", thread_id="links-bank")[0]
-    assert calls == ["FastAPI docs"]
-    assert [item["url"] for item in done["links"]] == [
-        "https://fastapi.tiangolo.com",
-        "https://example.com/course",
-    ]
-    assert "https://example.com/course" in done["answer"]
+    assert calls == []
+    assert [item["url"] for item in done["links"]] == ["https://fastapi.tiangolo.com"]
+    assert "https://fastapi.tiangolo.com" in done["answer"]
 
 
 def test_links_drop_failures_and_a_down_search_is_partial() -> None:

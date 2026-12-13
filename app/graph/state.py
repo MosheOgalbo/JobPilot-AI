@@ -17,6 +17,8 @@ class JobPilotState(TypedDict, total=False):
     messages: Annotated[list[AnyMessage], add_messages]
     language: str
     intent: dict[str, Any] | None
+    # role, location, או skill כשחסר פרט לפני מסלול. ריק אומר שאפשר להמשיך
+    clarify_topic: str
     # עד שני מסלולים בתור הזה. plan_step הוא כמה מהם כבר הסתיימו
     plan: list[str]
     plan_step: int
