@@ -1,0 +1,48 @@
+{
+  "board_token": "dev-roles",
+  "company": "סטודיו דוגמה",
+  "jobs": [
+    {
+      "id": "dev101",
+      "title": "מפתח/ת Full Stack",
+      "company": "סטודיו דוגמה",
+      "location": {"name": "תל אביב"},
+      "content": "משרת דוגמה לבדיקת RAG. אין כאן מעסיק אמיתי. Full Stack Developer. Python, React, TypeScript, FastAPI. GenAI. מקום: תל אביב. בניית שירותי צד שרת וממשק."
+    },
+    {
+      "id": "dev102",
+      "title": "מהנדס/ת Backend",
+      "company": "מעבדת דוגמה",
+      "location": {"name": "חיפה"},
+      "content": "משרת דוגמה לבדיקת RAG. אין כאן מעסיק אמיתי. Backend engineer. Python, PostgreSQL, Docker, FastAPI. מקום: חיפה. פיתוח שירותים ומסדי נתונים."
+    },
+    {
+      "id": "dev103",
+      "title": "מפתח/ת Frontend",
+      "company": "סטודיו דוגמה",
+      "location": {"name": "ירושלים"},
+      "content": "משרת דוגמה לבדיקת RAG. אין כאן מעסיק אמיתי. Frontend developer. React, TypeScript, Next.js. מקום: ירושלים. ממשקי משתמש למוצר תוכנה."
+    },
+    {
+      "id": "dev104",
+      "title": "מהנדס/ת GenAI",
+      "company": "מעבדת דוגמה",
+      "location": {"name": "הרצליה"},
+      "content": "משרת דוגמה לבדיקת RAG. אין כאן מעסיק אמיתי. GenAI engineer. Python, LangGraph, RAG, FastAPI. מקום: הרצליה. סוכנים ושליפת ראיות."
+    },
+    {
+      "id": "dev105",
+      "title": "מפתח/ת Full Stack .NET",
+      "company": "סטודיו דוגמה",
+      "location": {"name": "באר שבע"},
+      "content": "משרת דוגמה לבדיקת RAG. אין כאן מעסיק אמיתי. Full Stack Developer. .NET, React, TypeScript, C#. מקום: באר שבע. מערכות ווב מלאות."
+    },
+    {
+      "id": "dev106",
+      "title": "מפתח/ת תוכנה",
+      "company": "מעבדת דוגמה",
+      "location": {"name": "רמת גן"},
+      "content": "משרת דוגמה לבדיקת RAG. אין כאן מעסיק אמיתי. Software engineer. Node.js, TypeScript, React, PostgreSQL. מקום: רמת גן. פיתוח מוצר מקצה לקצה."
+    }
+  ]
+}

@@ -198,6 +198,34 @@ def test_job_search_uses_the_index_before_tavily() -> None:
     assert fallback["jobs"][0]["url"] == "https://example.com/backend"
 
 
+def test_a_rag_opening_keeps_the_indexed_title() -> None:
+    """A development role that is not on the board still shows its title and company."""
+    from langchain_core.messages import HumanMessage
+
+    from app.graph.nodes.common import bind_deps
+    from app.graph.subgraphs.apply_flow import collect_jobs
+
+    openings = [{"job_id": "9", "title": "רופא", "company": "לוח", "description": "מחלקה"}]
+    ports, _writers = deps_for(
+        list_jobs=lambda: openings,
+        search_jobs=lambda _query: [
+            {
+                "source": "dev-roles#dev101",
+                "text": "Full Stack Python React",
+                "evidence_id": "abc",
+                "section": "מפתח/ת Full Stack",
+                "company": "סטודיו דוגמה",
+            }
+        ],
+    )
+    bind_deps(ports)
+    result = collect_jobs({"messages": [HumanMessage(content="מצא משרת backend")]})
+    assert result["jobs"][0]["origin"] == "rag"
+    assert result["jobs"][0]["title"] == "מפתח/ת Full Stack"
+    assert result["jobs"][0]["company"] == "סטודיו דוגמה"
+    assert result["jobs"][0]["job_id"] == "dev101"
+
+
 def test_a_short_board_drops_openings_that_share_no_words() -> None:
     """Five openings are already under the old cap. Only the matching one is kept."""
     from langchain_core.messages import HumanMessage

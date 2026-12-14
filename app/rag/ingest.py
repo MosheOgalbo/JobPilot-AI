@@ -16,7 +16,9 @@ from app.rag.chunking import Section, load_sections
 from app.rag.store import JOBS_COLLECTION, open_store
 from app.settings import Settings
 
-_JOBS_FIXTURE = Path(__file__).resolve().parents[2] / "data" / "fixtures" / "jobs" / "civil-service.json"
+_JOBS_DIR = Path(__file__).resolve().parents[2] / "data" / "fixtures" / "jobs"
+# שירות המדינה, ומשרות פיתוח לדוגמה. שאר הקבצים בתיקייה הם לוח בדיקות ולא אינדקס
+_INDEXED_BOARDS = ("civil-service.json", "dev-roles.json")
 
 logger = logging.getLogger("jobpilot.rag")
 
@@ -32,6 +34,7 @@ class IndexedChunk:
     section: str
     skills: str
     nlp_source: str
+    company: str = ""
 
 
 def evidence_id(source: str, text: str) -> str:
@@ -46,7 +49,7 @@ def index_profile(settings: Settings) -> int:
 
 
 def index_jobs(settings: Settings) -> int:
-    """Index the civil-service fixture into its own collection. A second run changes nothing."""
+    """Index tenders and the sample development roles. A second run changes nothing."""
     return _sync(open_store(settings, collection_name=JOBS_COLLECTION), build_job_chunks(settings), "job_index")
 
 
@@ -71,18 +74,29 @@ def _sync(store: Chroma, chunks: list[IndexedChunk], label: str) -> int:
 
 
 def build_job_chunks(settings: Settings) -> list[IndexedChunk]:
-    """One chunk per tender. The posting text stays untrusted data, not profile evidence."""
-    payload = json.loads(_JOBS_FIXTURE.read_text(encoding="utf-8"))
+    """One chunk per posting. The text stays untrusted data, not profile evidence."""
+    chunks: list[IndexedChunk] = []
+    for name in _INDEXED_BOARDS:
+        chunks.extend(_chunks_from_fixture(_JOBS_DIR / name, settings))
+    return chunks
+
+
+def _chunks_from_fixture(path: Path, settings: Settings) -> list[IndexedChunk]:
+    """Read one board file. A job may name its own company."""
+    payload = json.loads(path.read_text(encoding="utf-8"))
     board = str(payload.get("board_token") or "jobs")
-    sections: list[Section] = []
+    fallback = str(payload.get("company") or board).strip()
+    chunks: list[IndexedChunk] = []
     for job in payload.get("jobs") or []:
         title = str(job.get("title") or "").strip()
         body = str(job.get("content") or "").strip()
         job_id = str(job.get("id") or "").strip()
         if not title or not body or not job_id:
             continue
-        sections.append(Section(source=f"{board}#{job_id}", doc_type="job", section=title, text=body))
-    return [_index_section(section, settings) for section in sections]
+        company = str(job.get("company") or fallback).strip()
+        section = Section(source=f"{board}#{job_id}", doc_type="job", section=title, text=body)
+        chunks.append(_index_section(section, settings, company=company))
+    return chunks
 
 
 def build_chunks(settings: Settings) -> list[IndexedChunk]:
@@ -96,7 +110,7 @@ def build_chunks(settings: Settings) -> list[IndexedChunk]:
     return [_index_section(section, settings) for section in sections]
 
 
-def _index_section(section: Section, settings: Settings) -> IndexedChunk:
+def _index_section(section: Section, settings: Settings, company: str = "") -> IndexedChunk:
     """Run Hebrew NLP on Hebrew text. English stays as written."""
     text, nlp_source, skills = _normalize(section.text, settings)
     return IndexedChunk(
@@ -107,6 +121,7 @@ def _index_section(section: Section, settings: Settings) -> IndexedChunk:
         section=section.section,
         skills=",".join(skills),
         nlp_source=nlp_source,
+        company=company,
     )
 
 
@@ -129,4 +144,5 @@ def _metadata(chunk: IndexedChunk) -> dict[str, str]:
         "section": chunk.section,
         "skills": chunk.skills,
         "nlp_source": chunk.nlp_source,
+        "company": chunk.company,
     }

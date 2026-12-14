@@ -135,7 +135,14 @@ def runtime_deps(settings: Settings, loaded: LoadedTools) -> GraphDeps:
             logger.warning("job retrieval failed type=%s", type(exc).__name__)
             return []
         return [
-            {"evidence_id": hit.evidence_id, "score": hit.score, "text": hit.text, "source": hit.source}
+            {
+                "evidence_id": hit.evidence_id,
+                "score": hit.score,
+                "text": hit.text,
+                "source": hit.source,
+                "section": hit.section,
+                "company": hit.company,
+            }
             for hit in found.hits
         ]
 

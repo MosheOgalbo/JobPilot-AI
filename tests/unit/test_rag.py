@@ -160,12 +160,18 @@ def test_job_postings_are_indexed_apart_from_profile_evidence(tmp_path: Path) ->
     second = index_jobs(settings)
     stored = open_store(settings, collection_name=JOBS_COLLECTION).get(include=["metadatas"])
     metas = stored.get("metadatas") or []
-    assert first == 14
+    assert first == 20
     assert second == 0
-    assert len(stored.get("ids") or []) == 14
+    assert len(stored.get("ids") or []) == 20
     assert {str((meta or {}).get("doc_type")) for meta in metas} == {"job"}
     jobs = search_jobs("מנהל מערכות מידע בבית חולים", settings)
+    assert jobs.hits
     assert all(hit.source.startswith("civil-service#") for hit in jobs.hits)
+    development = search_jobs("Full Stack Python React GenAI", settings)
+    assert any(hit.source.startswith("dev-roles#") for hit in development.hits)
+    titled = next(hit for hit in development.hits if hit.source.startswith("dev-roles#"))
+    assert titled.section
+    assert titled.company
     evidence = search_evidence("מנהל מערכות מידע בבית חולים", settings)
     assert all(not hit.source.startswith("civil-service#") for hit in evidence.hits)
 

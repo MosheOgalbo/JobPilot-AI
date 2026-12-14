@@ -32,6 +32,8 @@ class EvidenceHit:
     score: float
     text: str
     source: str
+    section: str = ""
+    company: str = ""
 
 
 @dataclass(frozen=True)
@@ -108,6 +110,8 @@ def _retrieve(query: str, settings: Settings, bank: Chroma) -> EvidenceSearch:
                 score=round(score, 3),
                 text=text or "",
                 source=str(metadata.get("source") or ""),
+                section=str(metadata.get("section") or ""),
+                company=str(metadata.get("company") or ""),
             )
         )
     # אותו ציון נשבר לפי המזהה, כדי שהרשימה לא תתהפך בין הרצות

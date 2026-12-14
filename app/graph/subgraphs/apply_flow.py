@@ -463,11 +463,15 @@ def _jobs_from_rag(jobs: list[dict[str, Any]], query: str) -> list[dict[str, Any
         text = str(hit.get("text") or "").strip()
         if not text:
             continue
-        company = source.split("#", 1)[0] if "#" in source else "rag"
+        # כותרת וחברה מהאינדקס. בלי זה הכרטיס מציג רק את המזהה
+        title = str(hit.get("section") or "").strip() or job_id
+        company = str(hit.get("company") or "").strip()
+        if not company:
+            company = source.split("#", 1)[0] if "#" in source else "rag"
         picked.append(
             {
                 "job_id": job_id,
-                "title": job_id,
+                "title": title,
                 "company": company,
                 "url": "",
                 "source": "rag",
