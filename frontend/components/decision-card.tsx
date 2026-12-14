@@ -48,7 +48,7 @@ export function DecisionCard({
   }
 
   return (
-    <section data-decision-card className="flex max-h-[min(32rem,70vh)] flex-col gap-3 overflow-hidden rounded-2xl border border-ink/10 bg-white p-4 shadow-sm">
+    <section data-decision-card className="flex max-h-[min(32rem,70vh)] flex-col gap-3 overflow-y-auto rounded-2xl border border-ink/10 bg-white p-4 shadow-sm">
       <h2 className="shrink-0 text-balance text-base font-semibold leading-6">
         {pending.question || (pending.type === "select_job" ? t("status.pick_job") : t("approval.title"))}
       </h2>

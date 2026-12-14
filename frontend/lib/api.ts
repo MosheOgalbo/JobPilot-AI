@@ -7,11 +7,6 @@ function headers(userId: string, apiKey: string, lang: Lang): Headers {
   return value;
 }
 
-async function problem(response: Response): Promise<string> {
-  const body = (await response.json()) as { message?: string };
-  return body.message || "";
-}
-
 export async function getCatalog(lang: Lang): Promise<Catalog> {
   const response = await fetch(`/api/messages/${lang}`);
   if (!response.ok) return {};

@@ -43,7 +43,7 @@ def attach_live_socket(fastapi_app: FastAPI) -> Any:
     return server
 
 
-async def handle_chat(server: Any, fastapi_app: FastAPI, sid: str, data: dict[str, Any]) -> None:
+async def handle_chat(server: Any, fastapi_app: Any, sid: str, data: dict[str, Any]) -> None:
     """One user line. Events are pushed as the graph produces them."""
     service, settings, limiter = _runtime(fastapi_app)
     try:
@@ -69,18 +69,19 @@ async def handle_chat(server: Any, fastapi_app: FastAPI, sid: str, data: dict[st
     await _relay(server, sid, service.stream(payload, thread_id, lang=lang, run_id=run_id))
 
 
-async def handle_resume(server: Any, fastapi_app: FastAPI, sid: str, data: dict[str, Any]) -> None:
+async def handle_resume(server: Any, fastapi_app: Any, sid: str, data: dict[str, Any]) -> None:
     """Continue a paused card. The decision is checked before the graph runs."""
     service, settings, limiter = _runtime(fastapi_app)
     thread_id = str(data.get("thread_id") or "")
     try:
-        key = str(data.get("api_key") or "")
-        body = ResumeRequest.model_validate(_without_key({k: v for k, v in data.items() if k != "thread_id"}))
+        presented = str(data.get("api_key") or "")
+        fields = {name: value for name, value in data.items() if name not in {"api_key", "thread_id", "lang"}}
+        body = ResumeRequest.model_validate(fields)
     except ValidationError:
         await _emit_code(server, sid, "validation", "he")
         return
     lang = _lang(settings, None, body.decision.value or "")
-    if not _key_ok(settings, key):
+    if not _key_ok(settings, presented):
         await _emit_code(server, sid, "unauthorized", lang)
         return
     profile = _profile(settings, body.user_id)
@@ -125,7 +126,7 @@ async def _relay(server: Any, sid: str, events: AsyncIterator[dict[str, Any]]) -
         await server.emit(name, item.get("data") or {}, to=sid)
 
 
-def _runtime(fastapi_app: FastAPI) -> tuple[JobPilotService, Settings, TokenBucketLimiter]:
+def _runtime(fastapi_app: Any) -> tuple[JobPilotService, Settings, TokenBucketLimiter]:
     """The objects startup stored on the FastAPI app."""
     return fastapi_app.state.service, fastapi_app.state.settings, fastapi_app.state.limiter
 
