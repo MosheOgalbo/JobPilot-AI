@@ -303,7 +303,7 @@ export function ChatApp() {
     if (!node || !pinned.current) return;
     const card = node.querySelector("[data-decision-card]");
     if (card) {
-      card.scrollIntoView({ block: "start" });
+      card.scrollIntoView({ block: "nearest" });
       return;
     }
     node.scrollTop = node.scrollHeight;

@@ -48,7 +48,7 @@ export function DecisionCard({
   }
 
   return (
-    <section data-decision-card className="flex max-h-[min(32rem,70vh)] flex-col gap-3 overflow-y-auto rounded-2xl border border-ink/10 bg-white p-4 shadow-sm">
+    <section data-decision-card className="flex flex-col gap-3 rounded-2xl border border-ink/10 bg-white p-4 shadow-sm">
       <h2 className="shrink-0 text-balance text-base font-semibold leading-6">
         {pending.question || (pending.type === "select_job" ? t("status.pick_job") : t("approval.title"))}
       </h2>
@@ -66,7 +66,7 @@ export function DecisionCard({
         </div>
       ))}
       {(pending.jobs || []).length > 0 ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
+        <div className="flex max-h-[max(12rem,min(24rem,calc(100dvh-26rem)))] flex-col gap-2 overflow-y-auto">
           {(pending.jobs || []).map((job) => {
             const id = job.job_id || "";
             const selected = id === jobId;
