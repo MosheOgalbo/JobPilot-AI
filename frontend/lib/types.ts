@@ -16,6 +16,7 @@ export type JobCard = {
   company?: string;
   url?: string;
   score?: number;
+  origin?: "rag" | "web" | "board";
 };
 
 export type ActionCard = {

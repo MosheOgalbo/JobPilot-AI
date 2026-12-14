@@ -140,10 +140,14 @@ def collect_jobs(state: JobPilotState) -> dict[str, Any]:
     required = current if is_constraint(current) else ""
     # קודם האינדקס. Tavily נכנס רק כשאין בו משרה שעומדת באילוץ
     picked = _prefer(_jobs_from_rag(jobs, request), request, required)
+    origin = "rag"
     if not picked:
         picked = _prefer(_jobs_from_web(request), request, required)
+        origin = "web"
     if not picked:
         picked = _shortlist(jobs, request, required=required)
+        # לוח חי הוא רשת. קובץ דוגמה נשאר לוח מקומי
+        origin = "web" if deps().settings.jobs_source == "greenhouse" else "board"
     if not picked:
         return {
             "jobs": [],
@@ -151,7 +155,7 @@ def collect_jobs(state: JobPilotState) -> dict[str, Any]:
             "chain_stop": True,
             "completed": ["collect_jobs"],
         }
-    return {"jobs": picked, "chain_stop": False, "completed": ["collect_jobs"]}
+    return {"jobs": _with_origin(picked, origin), "chain_stop": False, "completed": ["collect_jobs"]}
 
 
 def fit_analyst(state: JobPilotState) -> dict[str, Any]:
@@ -191,6 +195,7 @@ def select_job(state: JobPilotState) -> dict[str, Any]:
             "title": item.get("title"),
             "company": item.get("company"),
             "url": item.get("url") or "",
+            "origin": _shown_origin(item),
             "score": _fit_rank_for(state, str(item.get("job_id") or "")),
         }
         for item in state.get("jobs") or []
@@ -405,6 +410,24 @@ def _job_prompt(job: dict[str, Any], extra: str) -> tuple[set[str], str]:
     if extra:
         user = f"{user}\n{extra}"
     return allowed, user
+
+
+def _with_origin(jobs: list[dict[str, Any]], origin: str) -> list[dict[str, Any]]:
+    """Mark every opening the list actually used. The card shows this label."""
+    return [{**item, "origin": origin} for item in jobs]
+
+
+def _shown_origin(job: dict[str, Any]) -> str:
+    """The label the card may show: rag, web, or board."""
+    origin = str(job.get("origin") or "").strip()
+    if origin in {"rag", "web", "board"}:
+        return origin
+    source = str(job.get("source") or "").casefold()
+    if source == "rag":
+        return "rag"
+    if source in {"tavily", "web", "exa"}:
+        return "web"
+    return "board"
 
 
 def _prefer(found: list[dict[str, Any]], request: str, required: str) -> list[dict[str, Any]]:

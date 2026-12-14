@@ -70,6 +70,8 @@ export function DecisionCard({
             const id = job.job_id || "";
             const selected = id === jobId;
             const score = Number.isFinite(job.score) ? t("ui.fit_score").replace("{score}", String(job.score)) : "";
+            const origin =
+              job.origin === "rag" || job.origin === "web" || job.origin === "board" ? t(`ui.origin_${job.origin}`) : "";
             const url = job.url?.startsWith("http") ? job.url : "";
             return (
               <div
@@ -89,6 +91,7 @@ export function DecisionCard({
                   <span className="block text-pretty font-semibold leading-6">{job.title}</span>
                   <span className="mt-0.5 block text-sm text-muted">{job.company}</span>
                   <span className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
+                    {origin ? <span>{origin}</span> : null}
                     {score ? <span className="tabular-nums">{score}</span> : null}
                     {id ? (
                       <span dir="ltr" className="text-start">

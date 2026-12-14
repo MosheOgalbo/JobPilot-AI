@@ -186,6 +186,7 @@ def test_job_search_uses_the_index_before_tavily() -> None:
     bind_deps(ports)
     ranked = collect_jobs({"messages": [HumanMessage(content="מצא משרת נתונים")]})
     assert [item["job_id"] for item in ranked["jobs"]] == ["2002"]
+    assert ranked["jobs"][0]["origin"] == "rag"
     assert web_calls == []
 
     ports.search_jobs = lambda _query: []
@@ -193,6 +194,7 @@ def test_job_search_uses_the_index_before_tavily() -> None:
     fallback = collect_jobs({"messages": [HumanMessage(content="מצא משרת נתונים")]})
     assert web_calls == ["מצא משרת נתונים"]
     assert fallback["jobs"][0]["source"] == "tavily"
+    assert fallback["jobs"][0]["origin"] == "web"
     assert fallback["jobs"][0]["url"] == "https://example.com/backend"
 
 
@@ -211,6 +213,7 @@ def test_a_short_board_drops_openings_that_share_no_words() -> None:
     bind_deps(ports)
     result = collect_jobs({"messages": [HumanMessage(content="מצא משרת backend")]})
     assert [item["job_id"] for item in result["jobs"]] == ["be"]
+    assert result["jobs"][0]["origin"] == "board"
 
 
 def test_no_shared_words_skips_the_fit_model() -> None:
