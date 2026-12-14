@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.graph.nodes.common import ask, classified_text, language_of
+from app.graph.nodes.common import ask, language_of
+from app.graph.nodes.supervisor import supervisor_request
 from app.graph.state import JobPilotState
 from app.i18n.catalog import t
 from app.schemas.chat_reply import ChatReply
@@ -16,8 +17,8 @@ def chat_turn(state: JobPilotState) -> dict[str, Any]:
         return {}
     lang = language_of(state)
     catalog = t("chat.capabilities", lang)
-    # הקטלוג הוא נתון. הבקשה הנוכחית נשארת השורה שהמודל מסווג לפיה
-    user = f"capability_catalog:\n{catalog}\n\nrequest:\n{classified_text(state)}"
+    # אותה בקשה שהמפקח ראה, כולל התור הקודם והקובץ כנתון
+    user = f"capability_catalog:\n{catalog}\n\nrequest:\n{supervisor_request(state)}"
     value, update = ask(state, "chat", ChatReply, "chat", user)
     if update.get("limit_hit"):
         return {**update, "completed": ["chat"]}

@@ -8,11 +8,14 @@ from typing import Any, cast
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
-from app.graph.nodes.common import ask, classified_text, human, language_of, last_user_text, run_stamp
+from app.graph.conversation import answers_with_file, read_uploaded_file, vague_search
+from app.graph.nodes.common import ask, classified_text, deps, human, language_of, last_user_text, run_stamp
 from app.graph.routing import build_plan
-from app.graph.session_lookup import clip_for_reply, earlier_user_lines, names_a_task
+from app.graph.session_lookup import clip_for_reply, earlier_user_lines, last_assistant_line, names_a_task
 from app.graph.state import JobPilotState
+from app.guardrails.untrusted import wrap_untrusted
 from app.i18n.catalog import t
+from app.rag.documents import latest_upload_excerpt, role_from_excerpt
 from app.schemas.intent import Intent
 
 _TOKEN = re.compile(r"[A-Za-z\u0590-\u05FF0-9]{3,}")
@@ -83,11 +86,20 @@ def supervisor_request(state: JobPilotState) -> str:
     # השורה המקורית נשארת כנתון כשהנירמול שינה מילה
     if raw and raw != current:
         lines.append(f"original={raw}")
-    # שאלה בלי משימה חדשה נשענת על מה שכבר נשאל בשיחה הזו, לא על שיחה אחרת
-    if not names_a_task(current):
-        earlier = earlier_user_lines(list(state.get("messages") or []))
+    messages = list(state.get("messages") or [])
+    # «חפש» אחרי קובץ, ו«לפי הקוח», נשענים על המסמך ולא על שאלה חדשה
+    refer = read_uploaded_file(raw, messages) or read_uploaded_file(current, messages)
+    if refer or not names_a_task(current):
+        earlier = earlier_user_lines(messages)
         if earlier:
             lines.append("earlier_questions=" + " | ".join(earlier))
+    if refer:
+        reply = last_assistant_line(messages)
+        if reply:
+            lines.append("last_reply=" + clip_for_reply(reply, 400))
+        _name, excerpt = latest_upload_excerpt(deps().settings)
+        if excerpt:
+            lines.append(wrap_untrusted("client_document", excerpt))
     selected = str(state.get("selected_job_id") or "").strip()
     # משרה שכבר נבחרה מסבירה "שם" ו"את זו" בלי חיפוש חדש
     if selected:
@@ -106,7 +118,8 @@ def supervisor(state: JobPilotState, config: RunnableConfig) -> dict[str, Any]:
     # תקרה שנחצתה כבר כתבה תשובה. לא מוחקים אותה ולא פותחים תוכנית
     if not isinstance(value, Intent) or update.get("limit_hit"):
         return {**stamp, **update, "clarify_topic": "", "completed": ["supervisor"]}
-    # מתחת לסף אין תוכנית. הניתוב שואל במקום להריץ מסלול
+    # הקובץ כבר עונה על «איזה תפקיד». לא שואלים את המשתמש שוב
+    value = _from_saved_file(value, last_user_text(merged), list(merged.get("messages") or []))
     threshold = float(merged.get("intent_threshold") or 0.7)
     topic = missing_detail(
         value,
@@ -128,6 +141,20 @@ def supervisor(state: JobPilotState, config: RunnableConfig) -> dict[str, Any]:
         "answer": "",
         "completed": ["supervisor"],
     }
+
+
+def _from_saved_file(value: Intent, text: str, messages: list[object]) -> Intent:
+    """Use the saved CV when the line is only 'search' or 'according to the file'."""
+    if not (vague_search(text) or answers_with_file(text)):
+        return value
+    if not read_uploaded_file(text, messages):
+        return value
+    _name, excerpt = latest_upload_excerpt(deps().settings)
+    role = (value.role or "").strip() or role_from_excerpt(excerpt)
+    # בלי תפקיד בקובץ עדיין מותר לשאול. עם תפקיד החיפוש רץ
+    if not role:
+        return value
+    return value.model_copy(update={"intent": "apply", "confidence": max(value.confidence, 0.92), "role": role})
 
 
 def clarify(state: JobPilotState) -> dict[str, Any]:

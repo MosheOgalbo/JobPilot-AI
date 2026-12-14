@@ -24,7 +24,7 @@ from app.graph.builder import build_graph
 from app.graph.conversation import decision_for_card, is_constraint
 from app.graph.deps import GraphDeps, WritePort
 from app.graph.limits import begin_request, end_request
-from app.graph.session_lookup import repeated_answer
+from app.graph.session_lookup import clip_for_reply, repeated_answer
 from app.graph.smalltalk import attachment_name, is_attachment_only, is_smalltalk
 from app.i18n.catalog import Lang, t
 from app.llm.factory import create_agent_models
@@ -32,7 +32,7 @@ from app.llm.provider import telemetry_counters
 from app.mcp.approval_token import PostgresApprovalStore
 from app.mcp.client import LoadedTools
 from app.observability.run_recorder import JsonlRunSink, RunRecord
-from app.rag.documents import store_client_document
+from app.rag.documents import latest_upload_excerpt, store_client_document
 from app.rag.ingest import index_jobs
 from app.rag.retriever import search_evidence
 from app.rag.retriever import search_jobs as retrieve_jobs
@@ -252,7 +252,7 @@ class JobPilotService:
         try:
             yield _event("start", {"thread_id": thread_id, "run_id": chosen}, chosen, thread_id)
             # ברכה לא מפעילה מודל ולא כלי. שומרים את התשובה כדי שהשיחה תמשיך
-            local = _local_reply(_message_of(payload), lang)
+            local = _local_reply(_message_of(payload), lang, self.settings)
             if isinstance(payload, dict) and local:
                 await _store_reply(self.graph, thread_id, payload, local)
                 yield _event("done", {"answer": local}, chosen, thread_id)
@@ -580,14 +580,19 @@ def _config(thread_id: str) -> dict[str, Any]:
     return {"configurable": {"thread_id": thread_id}}
 
 
-def _local_reply(text: str, lang: Lang) -> str:
+def _local_reply(text: str, lang: Lang, settings: Settings | None = None) -> str:
     """A ready answer for a greeting or a file note. An empty string means the graph should run."""
     if is_smalltalk(text):
         return t("chat.greeting", lang)
-    # קובץ בלי בקשה לא מסווג ולא פותח חיפוש
+    # קובץ בלי בקשה לא מסווג ולא פותח חיפוש. הציטוט מראה מה באמת נקרא
     if is_attachment_only(text):
         name = attachment_name(text) or t("chat.document", lang)
-        return t("chat.attached", lang, name=name)
+        answer = t("chat.attached", lang, name=name)
+        if settings is not None:
+            _stored, excerpt = latest_upload_excerpt(settings)
+            if excerpt:
+                answer = f"{answer} {t('chat.file_facts', lang, excerpt=clip_for_reply(excerpt, 240))}"
+        return answer
     return ""
 
 

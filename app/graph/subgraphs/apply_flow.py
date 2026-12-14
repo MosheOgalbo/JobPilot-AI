@@ -19,6 +19,7 @@ from app.graph.conversation import (
     is_fit_question,
     keeps_current_opening,
     ordinal_job_id,
+    read_uploaded_file,
     search_text,
 )
 from app.graph.limits import limit_reason, limit_update, remaining_calls
@@ -34,11 +35,12 @@ from app.graph.nodes.common import (
 )
 from app.graph.routing import route_after_critic, route_after_escalate, route_after_select
 from app.graph.scoring import fit_score
-from app.graph.session_lookup import earlier_user_lines
+from app.graph.session_lookup import clip_for_reply, earlier_user_lines, last_assistant_line
 from app.graph.state import JobPilotState
 from app.guardrails.evidence_validator import experience_citations
 from app.guardrails.untrusted import wrap_untrusted
 from app.i18n.catalog import t
+from app.rag.documents import latest_upload_excerpt
 from app.schemas.application_draft import ApplicationDraft
 from app.schemas.critic_report import CriticReport
 from app.schemas.job_fit import JobFit
@@ -125,10 +127,16 @@ def collect_jobs(state: JobPilotState) -> dict[str, Any]:
         held = [item for item in jobs if chosen and str(item.get("job_id") or "") == chosen]
         if held:
             return {"jobs": held, "chain_stop": False, "completed": ["collect_jobs"]}
-    earlier = earlier_user_lines(list(state.get("messages") or []))
+    messages = list(state.get("messages") or [])
+    earlier = earlier_user_lines(messages)
     # אילוץ כמו «רק » נשאר על הנוסח המקורי. חיפוש חדש משתמש בנירמול
     line = current if is_constraint(current) else classified_text(state)
-    request = search_text(line, earlier)
+    # «חפש לי עבודה» אחרי הקובץ מחפש לפי התפקיד שכתוב בו
+    refer = read_uploaded_file(current, messages) or read_uploaded_file(line, messages)
+    spoken = last_assistant_line(messages) if refer else ""
+    reply = clip_for_reply(spoken, 400) if spoken else ""
+    document = latest_upload_excerpt(deps().settings)[1] if refer else ""
+    request = search_text(line, earlier, reply=reply, document=document)
     required = current if is_constraint(current) else ""
     # קודם האינדקס. Tavily נכנס רק כשאין בו משרה שעומדת באילוץ
     picked = _prefer(_jobs_from_rag(jobs, request), request, required)

@@ -19,6 +19,56 @@ _STEM = re.compile(r"[^A-Za-z0-9_-]+")
 _TEXT_SUFFIXES = {".md", ".txt"}
 
 
+_EXCERPT = 700
+_EMAIL = re.compile(r"\S+@\S+")
+_URL = re.compile(r"https?://\S+|h\?ps://\S+", re.IGNORECASE)
+_PHONE = re.compile(r"\+?\d[\d\-\s().]{6,}\d")
+_ROLE = re.compile(
+    r"(?:senior\s+)?(?:full[\s-]*stack\s+)?(?:developer|engineer|architect|lead|מפתח|מהנדס).{0,80}",
+    re.IGNORECASE,
+)
+_CONTACT_LABELS = ("email:", "phone:", "linkedin:", "github:", "אימייל", "טלפון", "נייד")
+
+
+def latest_upload_excerpt(settings: Settings, limit: int = _EXCERPT) -> tuple[str, str]:
+    """The newest uploaded file name and a short quote. Contact lines are left out."""
+    folder = Path(settings.profile_dir) / "uploads"
+    if not folder.is_dir():
+        return "", ""
+    files = [path for path in folder.iterdir() if path.is_file() and path.suffix.lower() in _TEXT_SUFFIXES]
+    if not files:
+        return "", ""
+    # הקובץ האחרון הוא זה שהמשתמש מצביע עליו ב«חפש» או ב«לפי הקוח»
+    latest = max(files, key=lambda path: path.stat().st_mtime)
+    try:
+        text = _without_contacts(latest.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return "", ""
+    if len(text) > limit:
+        text = text[:limit].rstrip() + "…"
+    return latest.name, text
+
+
+def role_from_excerpt(text: str) -> str:
+    """A job title written in the file. Empty when the file does not name one."""
+    cleaned = _without_contacts(text)
+    found = _ROLE.search(cleaned)
+    # בלי תפקיד נשארות המילים הראשונות, כדי שהחיפוש לא יישאל שוב
+    chosen = found.group(0) if found else " ".join(cleaned.split()[:12])
+    return " ".join(chosen.split())[:120]
+
+
+def _without_contacts(text: str) -> str:
+    """Drop addresses, numbers, and links. The title and the stack stay."""
+    cleaned = _EMAIL.sub(" ", text)
+    cleaned = _URL.sub(" ", cleaned)
+    cleaned = _PHONE.sub(" ", cleaned)
+    folded = cleaned
+    for label in _CONTACT_LABELS:
+        folded = re.sub(re.escape(label), " ", folded, flags=re.IGNORECASE)
+    return " ".join(folded.split())
+
+
 def store_client_document(settings: Settings, filename: str, raw: bytes) -> dict[str, object]:
     """Write one client file under uploads/ and refresh the evidence bank."""
     suffix = Path(filename).suffix.lower()

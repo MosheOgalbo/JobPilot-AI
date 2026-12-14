@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from app.graph.session_lookup import names_a_task, normalize_question
+import re
+
+from app.graph.session_lookup import names_a_task, normalize_question, thread_attached
 
 # סדר הכרטיס. «הראשונה» היא המשרה הראשונה שמוצגת, לא שורה אקראית בלוח
 _ORDINALS: tuple[tuple[int, tuple[str, ...]], ...] = (
@@ -24,6 +26,76 @@ _APPROVE = (
 )
 _FIT = ("תשווה", "השוו", "compare", "התאמה ל")
 _KEEP = ("אותה", "אותו", "את זו", "את זה", "this one", "that one", "הזאת")
+# הפניה למשהו שכבר נאמר או לקובץ. «משרה» לבדה אינה הפניה
+_POINTING = (
+    "משרה זאת",
+    "משרה הזו",
+    "משרה הזאת",
+    "המשרה הזו",
+    "המשרה הזאת",
+    "המשרה זאת",
+    "את זו",
+    "את זה",
+    "אותה",
+    "אותו",
+    "הקובץ",
+    "המסמך",
+    "מהקובץ",
+    "לפי הקובץ",
+    "שצירפתי",
+    "צירפתי את",
+    "this job",
+    "that job",
+    "this role",
+    "that role",
+    "this one",
+    "that one",
+    "the file",
+    "the document",
+    "i attached",
+    "from the file",
+    "לפי הקוח",
+    "לפי הקובץ",
+    "לפי המסמך",
+    "לפי הקורות",
+    "הקוח",
+    "הקו״ח",
+    'הקו"ח',
+    "קורות חיים",
+    "according to the cv",
+    "according to my cv",
+    "from my cv",
+)
+# מילות חיפוש בלי תפקיד. python או backend לא נמצאות כאן
+_SEARCH_ONLY = frozenset(
+    {
+        "חפש",
+        "חיפוש",
+        "תחפש",
+        "תמצא",
+        "מצא",
+        "לי",
+        "עבודה",
+        "משרה",
+        "משרות",
+        "בבקשה",
+        "אפשר",
+        "רוצה",
+        "אני",
+        "find",
+        "search",
+        "look",
+        "job",
+        "jobs",
+        "work",
+        "please",
+        "for",
+        "me",
+        "a",
+        "the",
+    }
+)
+_TOKEN = re.compile(r"[A-Za-z\u0590-\u05FF0-9]{3,}")
 
 
 def is_constraint(text: str) -> bool:
@@ -44,6 +116,42 @@ def is_draft_approval(text: str) -> bool:
     return any(phrase in folded for phrase in _APPROVE)
 
 
+def vague_search(text: str) -> bool:
+    """True when the line asks to search and does not name a role or a skill."""
+    folded = normalize_question(text)
+    if not any(word in folded for word in ("חפש", "חיפוש", "find", "search", "עבודה", "משרה", "job")):
+        return False
+    # נשארה מילה כמו python. זה חיפוש חדש, לא «תחפש לפי הקובץ»
+    specific = [token for token in _TOKEN.findall(folded) if token.casefold() not in _SEARCH_ONLY]
+    return not specific
+
+
+def answers_with_file(text: str) -> bool:
+    """True when the line answers a question by pointing at the CV or the file."""
+    folded = normalize_question(text)
+    return any(
+        phrase in folded
+        for phrase in ("לפי הקוח", "לפי הקובץ", "לפי המסמך", "לפי הקורות", "הקוח", "קורות", "the cv", "the file")
+    )
+
+
+def read_uploaded_file(text: str, messages: list[object]) -> bool:
+    """True when this turn should be answered from the saved file, not by another question."""
+    if points_at_prior(text) or answers_with_file(text):
+        return True
+    # «חפש» ו«חפש לי עבודה» אחרי צירוף קובץ כבר יודעים את התפקיד
+    return vague_search(text) and thread_attached(messages)
+
+
+def points_at_prior(text: str) -> bool:
+    """True when this line points at an earlier turn or at the attached file."""
+    folded = normalize_question(text)
+    # «כך» פותח המשך. חיפוש שמנקוב תפקיד חדש לא נכנס לכאן
+    if folded.startswith("כך "):
+        return True
+    return any(phrase in folded for phrase in _POINTING)
+
+
 def keeps_current_opening(text: str) -> bool:
     """True when the line is about the opening already chosen."""
     folded = normalize_question(text)
@@ -52,13 +160,23 @@ def keeps_current_opening(text: str) -> bool:
     return any(word in folded for word in _KEEP)
 
 
-def search_text(current: str, earlier: list[str]) -> str:
-    """The current line plus the last task, when this line only continues it."""
+def search_text(current: str, earlier: list[str], *, reply: str = "", document: str = "") -> str:
+    """The current line plus the last task, when this line continues it or points at it."""
     prior = [line for line in earlier if names_a_task(line)]
-    # אילוץ או הפניה בלי משימה חדשה לא מוחקים את התפקיד שכבר ביקשו
-    if prior and (is_constraint(current) or not names_a_task(current)):
-        return "\n".join([*prior[-1:], current])
-    return current
+    # תשובה או קובץ שהועברו כבר נבחרו כהקשר. «משרה זאת» לא מוחקת אותם
+    carry = bool(reply.strip() or document.strip()) or is_constraint(current) or not names_a_task(current)
+    carry = carry or points_at_prior(current)
+    parts: list[str] = []
+    if carry and prior:
+        parts.append(prior[-1])
+    if reply.strip():
+        parts.append(reply.strip())
+    if document.strip():
+        parts.append(document.strip())
+    parts.append(current)
+    if len(parts) == 1:
+        return current
+    return "\n".join(parts)
 
 
 def ordinal_job_id(text: str, jobs: list[dict[str, object]]) -> str:
@@ -79,10 +197,8 @@ def decision_for_card(message: str, card: dict[str, object]) -> dict[str, object
         picked = ordinal_job_id(message, jobs) or _label_job_id(message, jobs)
         if picked:
             return {"type": "select", "job_id": picked}
-        # אילוץ חדש סוגר את הכרטיס הישן כדי שהחיפוש ירוץ שוב עם המגבלה
-        if is_constraint(message):
-            return {"type": "cancel", "refine": True}
-        return None
+        # אילוץ או משפט חדש סוגרים את הרשימה. אחרת ההודעה נתקעת מאחורי הכרטיס
+        return {"type": "cancel", "refine": True}
     if kind in {"approve_draft", "approve_outreach"} and is_draft_approval(message):
         return {"type": "approve"}
     return None

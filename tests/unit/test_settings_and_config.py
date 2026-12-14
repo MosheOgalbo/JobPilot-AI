@@ -132,12 +132,16 @@ def test_prod_requires_an_api_key() -> None:
     assert any(item.variable == "API_KEY" and item.severity == "error" for item in problems)
 
 
-def test_a_non_local_bind_requires_an_api_key() -> None:
-    """Localhost may start without a key. Any other host may not."""
-    open_host = validate_settings_at_startup(_settings(api_host="0.0.0.0", approval_secret=SecretStr("x" * 32)))
-    local = validate_settings_at_startup(_settings(api_host="127.0.0.1", approval_secret=SecretStr("x" * 32)))
-    assert any(item.variable == "API_KEY" and item.severity == "error" for item in open_host)
-    assert not any(item.variable == "API_KEY" for item in local)
+def test_docker_listen_address_starts_in_dev_without_a_key() -> None:
+    """0.0.0.0 is the in-container listen address. A public address, and prod, still need a key."""
+    docker = validate_settings_at_startup(_settings(api_host="0.0.0.0", approval_secret=SecretStr("x" * 32)))
+    public = validate_settings_at_startup(_settings(api_host="203.0.113.10", approval_secret=SecretStr("x" * 32)))
+    prod = validate_settings_at_startup(
+        _settings(app_env="prod", api_host="0.0.0.0", approval_secret=SecretStr("x" * 32))
+    )
+    assert not any(item.variable == "API_KEY" for item in docker)
+    assert any(item.variable == "API_KEY" and item.severity == "error" for item in public)
+    assert any(item.variable == "API_KEY" and item.severity == "error" for item in prod)
 
 
 def test_prod_rejects_published_example_secret() -> None:

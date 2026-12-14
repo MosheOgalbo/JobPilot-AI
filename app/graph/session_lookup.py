@@ -53,6 +53,33 @@ def names_a_task(text: str) -> bool:
     return any(word in folded for word in _TASK_WORDS)
 
 
+def thread_attached(messages: list[object]) -> bool:
+    """True when this thread already saved a file. A vague search can use that file."""
+    for message in messages:
+        if getattr(message, "type", "") != "human":
+            continue
+        text = _content(message)
+        folded = text.casefold()
+        # ההערה נשמרת עם ההודעה. בלי זה «חפש» נשאל כאילו אין קובץ
+        if "צירפתי את המסמך" in text or "i attached " in folded:
+            return True
+    return False
+
+
+def last_assistant_line(messages: list[object]) -> str:
+    """The assistant reply before the current user line. Empty when this thread has none."""
+    seen_human = False
+    for message in reversed(messages):
+        role = getattr(message, "type", "")
+        # ההודעה האחרונה היא הבקשה. התשובה שלפניה היא מה ש«זאת» יכולה להצביע עליו
+        if role == "human":
+            seen_human = True
+            continue
+        if seen_human and role == "ai":
+            return _content(message)
+    return ""
+
+
 def earlier_user_lines(messages: list[object]) -> list[str]:
     """User lines before the current one. The latest line is the request."""
     lines: list[str] = []

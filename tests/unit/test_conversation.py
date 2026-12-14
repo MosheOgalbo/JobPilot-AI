@@ -8,6 +8,26 @@ from app.graph.subgraphs.apply_flow import _shortlist
 from tests.graph.support import deps_for, job
 
 
+def test_this_job_keeps_the_earlier_role_and_the_file() -> None:
+    """'search for this job' keeps the role already named and the words in the file."""
+    from app.graph.conversation import points_at_prior
+
+    assert points_at_prior("כך חפש לי למשרה זאת")
+    assert points_at_prior("לפי הקוח")
+    assert not points_at_prior("חפש משרות Python בתל אביב")
+    text = search_text(
+        "כך חפש לי למשרה זאת",
+        ["חפש משרות Python בתל אביב"],
+        reply="מצאתי משרת Python",
+        document="משרת Python בתל אביב בחברת Cedar",
+    )
+    assert "Python" in text
+    assert "תל אביב" in text
+    assert "Cedar" in text
+    fresh = search_text("חפש משרת Python בתל אביב", ["חפש משרות backend"])
+    assert fresh == "חפש משרת Python בתל אביב"
+
+
 def test_a_constraint_keeps_the_role_and_requires_the_new_place() -> None:
     """'only in Haifa' does not drop the earlier role, and Tel Aviv is left out."""
     ports, _writers = deps_for()
@@ -36,6 +56,6 @@ def test_the_first_card_is_a_selection_and_a_stray_line_is_not() -> None:
     assert decision_for_card("the first one", card) == {"type": "select", "job_id": "1001"}
     assert decision_for_card("Northwind", card) == {"type": "select", "job_id": "1001"}
     assert decision_for_card("only in haifa", card) == {"type": "cancel", "refine": True}
-    assert decision_for_card("another", card) is None
+    assert decision_for_card("another", card) == {"type": "cancel", "refine": True}
     assert decision_for_card("approve the draft", {"type": "approve_draft"}) == {"type": "approve"}
-    assert decision_for_card("approve the draft", card) is None
+    assert decision_for_card("approve the draft", card) == {"type": "cancel", "refine": True}

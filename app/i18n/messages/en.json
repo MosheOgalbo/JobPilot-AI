@@ -96,6 +96,7 @@
   "status.pick_job": "Pick one opening. I will draft next, and nothing is sent.",
   "chat.document": "the document",
   "chat.attached": "I saved {name} in the evidence bank. From that document I can look for matching jobs, check which skills are missing, or find links to study.",
+  "chat.file_facts": "From the file: {excerpt}",
   "chat.capabilities": "I am JobPilot. I can look for jobs, check skill gaps against the evidence bank, find links to study, or draft a note to someone. Nothing is sent without your approval. For example: \"find Python jobs in Tel Aviv\".",
   "chat.off_topic": "I could not connect «{text}» to a job search. I can look for a job, check skill gaps, find links, or draft a note to someone.",
   "status.partial_search": "Search did not return links. {notice}",

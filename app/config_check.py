@@ -293,10 +293,10 @@ def _check_approval_secret(settings: Settings) -> list[ConfigProblem]:
 
 
 def _check_api_key(settings: Settings) -> list[ConfigProblem]:
-    """Prod, and any bind that is not localhost, refuses to start without a shared API key."""
+    """Prod refuses to start without a shared API key. Dev may listen on 0.0.0.0 for Docker."""
     host = settings.api_host.strip().lower()
-    local = host in {"127.0.0.1", "localhost", "::1"}
-    # דמו על המחשב הזה נשאר בלי מפתח. חשיפה החוצה לא
+    # 0.0.0.0 הוא האזנה בתוך הקונטיינר. הפורט ב-compose מפורסם רק אל 127.0.0.1
+    local = host in {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
     if settings.app_env != "prod" and local:
         return []
     if _secret_text(settings.api_key):

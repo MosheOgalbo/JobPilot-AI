@@ -201,6 +201,11 @@ export function ChatApp() {
       await run(() => postResume(current, userId(), apiKey, lang, { type: "answer", value: message }, apply));
       return;
     }
+    // רשימת משרות פתוחה לא בולעת את המשפט הבא. השרת סוגר אותה ומריץ את הבקשה
+    if (pendingRef.current) {
+      pendingRef.current = null;
+      setPending(null);
+    }
     await run(() => postChat(userId(), apiKey, lang, current ? { message, thread_id: current } : { message }, apply));
   }
 
@@ -222,8 +227,7 @@ export function ChatApp() {
   }
 
   async function pump() {
-    const held = pendingRef.current;
-    if (waitingRef.current || (held && held.type !== "clarify")) return;
+    if (waitingRef.current) return;
     const next = queueRef.current.shift();
     if (!next) {
       setQueuedNote("");
@@ -243,8 +247,7 @@ export function ChatApp() {
     const content = text.trim();
     if (!content && !file) return;
     pinned.current = true;
-    const card = pendingRef.current;
-    if (waitingRef.current || (card && card.type !== "clarify")) {
+    if (waitingRef.current) {
       hold(content, file);
       return;
     }
