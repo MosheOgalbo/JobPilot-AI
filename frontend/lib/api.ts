@@ -1,4 +1,4 @@
-import { readEvents } from "./sse";
+import { liveStream } from "./live";
 import type { AuditRow, Catalog, Decision, Lang, StreamEvent, ThreadState, Usage } from "./types";
 
 function headers(userId: string, apiKey: string, lang: Lang): Headers {
@@ -93,14 +93,7 @@ export async function postChat(
   body: { message: string; thread_id?: string },
   onEvent: (event: StreamEvent) => void,
 ): Promise<string | null> {
-  const response = await fetch("/api/chat", {
-    method: "POST",
-    headers: { ...Object.fromEntries(headers(userId, apiKey, lang)), "content-type": "application/json", accept: "text/event-stream" },
-    body: JSON.stringify({ ...body, lang, user_id: userId }),
-  });
-  if (!response.ok) return problem(response);
-  await readEvents(response, onEvent);
-  return null;
+  return liveStream("chat", { ...body, lang, user_id: userId, api_key: apiKey }, onEvent);
 }
 
 export async function postResume(
@@ -111,12 +104,5 @@ export async function postResume(
   decision: Decision,
   onEvent: (event: StreamEvent) => void,
 ): Promise<string | null> {
-  const response = await fetch(`/api/threads/${threadId}/resume`, {
-    method: "POST",
-    headers: { ...Object.fromEntries(headers(userId, apiKey, lang)), "content-type": "application/json", accept: "text/event-stream" },
-    body: JSON.stringify({ decision, user_id: userId }),
-  });
-  if (!response.ok) return problem(response);
-  await readEvents(response, onEvent);
-  return null;
+  return liveStream("resume", { thread_id: threadId, decision, user_id: userId, api_key: apiKey, lang }, onEvent);
 }

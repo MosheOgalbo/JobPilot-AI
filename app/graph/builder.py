@@ -7,6 +7,7 @@ from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.errors import GraphInterrupt
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
@@ -112,7 +113,25 @@ def _wrap(subgraph: CompiledStateGraph[Any, Any, Any, Any], keys: Iterable[str],
             "cost_usd": state.get("cost_usd") or 0,
             "profile_id": state.get("profile_id") or "",
         }
-        out = await subgraph.ainvoke(payload, config)
+        # הזרמת תת-הגרף מעבירה משרות שהגיעו באמצע, בלי לחכות לסיום שני החיפושים
+        interrupted: Any = None
+        async for item in subgraph.astream(payload, config, stream_mode=["updates", "custom"]):
+            mode, update = _stream_part(item)
+            if mode == "custom":
+                _forward(update)
+                continue
+            if isinstance(update, dict) and "__interrupt__" in update:
+                interrupted = update["__interrupt__"]
+                continue
+            # שמות הצמתים הפנימיים נשארים בשורת המצב, גם כשהתת-גרף רץ בזרם
+            if isinstance(update, dict):
+                for name in update:
+                    if name != "__interrupt__":
+                        _forward({"type": "step", "node": name})
+        if interrupted:
+            raise GraphInterrupt(interrupted)
+        snapshot = await subgraph.aget_state(config)
+        out = snapshot.values or {}
         projected: dict[str, Any] = {}
         for key in keys:
             if key in out and out[key] not in (None, ""):
@@ -126,3 +145,24 @@ def _wrap(subgraph: CompiledStateGraph[Any, Any, Any, Any], keys: Iterable[str],
         return projected
 
     return node
+
+
+def _forward(update: Any) -> None:
+    """Send one custom chunk to the parent stream. A direct call has no writer."""
+    if not isinstance(update, dict):
+        return
+    try:
+        from langgraph.config import get_stream_writer
+
+        get_stream_writer()(update)
+    except Exception:
+        return
+
+
+def _stream_part(item: Any) -> tuple[str, Any]:
+    """Split a mixed stream chunk into its mode and payload."""
+    if isinstance(item, tuple) and len(item) == 2 and item[0] in {"updates", "custom"}:
+        return str(item[0]), item[1]
+    if isinstance(item, tuple) and len(item) == 3 and item[1] in {"updates", "custom"}:
+        return str(item[1]), item[2]
+    return "updates", item

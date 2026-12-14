@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.api.http_errors import error_body, register_error_handlers
+from app.api.live_socket import attach_live_socket
 from app.api.rate_limit import TokenBucketLimiter
 from app.api.routes_chat import router as chat_router
 from app.api.routes_meta import _STATIC
@@ -159,4 +160,13 @@ def _wants_english(scope: dict[str, Any]) -> bool:
     return False
 
 
-app = create_app()
+def create_asgi() -> Any:
+    """FastAPI plus the Socket.IO chat server. Tests keep using :func:`create_app`."""
+    import socketio
+
+    fastapi_app = create_app()
+    server = attach_live_socket(fastapi_app)
+    return socketio.ASGIApp(server, other_asgi_app=fastapi_app)
+
+
+app = create_asgi()

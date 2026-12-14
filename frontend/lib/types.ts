@@ -16,7 +16,7 @@ export type JobCard = {
   company?: string;
   url?: string;
   score?: number;
-  origin?: "rag" | "web" | "board";
+  origin?: "rag" | "tavily" | "web" | "board";
 };
 
 export type ActionCard = {
@@ -29,6 +29,7 @@ export type Pending = {
   type?: string;
   question?: string;
   jobs?: JobCard[];
+  preview?: boolean;
   actions?: ActionCard[];
   issues?: string[];
   allowed_decisions?: DecisionType[];

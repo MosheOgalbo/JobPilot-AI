@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -49,7 +50,7 @@ from app.schemas.job_fit import JobFit
 def build_apply_flow() -> CompiledStateGraph[Any, Any, Any, Any]:
     """The apply subgraph. Interrupts live on its own nodes and share the parent checkpointer."""
     graph = StateGraph(JobPilotState)
-    graph.add_node("collect_jobs", collect_jobs)
+    graph.add_node("collect_jobs", collect_jobs_stream)
     graph.add_node("fit_analyst", fit_analyst)
     graph.add_node("select_job", select_job)
     graph.add_node("writer", writer)
@@ -76,6 +77,8 @@ def build_apply_flow() -> CompiledStateGraph[Any, Any, Any, Any]:
 
 
 _SHORTLIST = 6
+# כשיש גם אינדקס וגם Tavily, כל מקור תורם עד שלוש כדי ששניהם יופיעו בכרטיס
+_PER_SOURCE = 3
 # שלוש משרות מובילות נכנסות למודל. השאר נשארות בכרטיס בלי לצרוך את תקציב הביקורת
 _FIT_CAP = 3
 _FIT_WORKERS = 4
@@ -138,16 +141,13 @@ def collect_jobs(state: JobPilotState) -> dict[str, Any]:
     document = latest_upload_excerpt(deps().settings)[1] if refer else ""
     request = search_text(line, earlier, reply=reply, document=document)
     required = current if is_constraint(current) else ""
-    # קודם האינדקס. Tavily נכנס רק כשאין בו משרה שעומדת באילוץ
-    picked = _prefer(_jobs_from_rag(jobs, request), request, required)
-    origin = "rag"
+    rag_jobs, web_jobs = _pair_blocking(jobs, request, required)
+    picked = _mix_sources(rag_jobs, web_jobs)
     if not picked:
-        picked = _prefer(_jobs_from_web(request), request, required)
-        origin = "web"
-    if not picked:
-        picked = _shortlist(jobs, request, required=required)
+        board = _shortlist(jobs, request, required=required)
         # לוח חי הוא רשת. קובץ דוגמה נשאר לוח מקומי
         origin = "web" if deps().settings.jobs_source == "greenhouse" else "board"
+        picked = _with_origin(board, origin)
     if not picked:
         return {
             "jobs": [],
@@ -155,7 +155,47 @@ def collect_jobs(state: JobPilotState) -> dict[str, Any]:
             "chain_stop": True,
             "completed": ["collect_jobs"],
         }
-    return {"jobs": _with_origin(picked, origin), "chain_stop": False, "completed": ["collect_jobs"]}
+    return {"jobs": picked, "chain_stop": False, "completed": ["collect_jobs"]}
+
+
+async def collect_jobs_stream(state: JobPilotState) -> dict[str, Any]:
+    """Same collection as the tests, but each source is pushed as soon as it returns."""
+    jobs: list[dict[str, Any]] = []
+    for item in deps().list_jobs():
+        description = str(item.get("description") or "")
+        if "<<<UNTRUSTED" not in description:
+            description = wrap_untrusted("job_posting", description)
+        jobs.append({**item, "description": description})
+    if not jobs:
+        return collect_jobs(state)
+    current = last_user_text(state)
+    if keeps_current_opening(current):
+        return collect_jobs(state)
+    messages = list(state.get("messages") or [])
+    earlier = earlier_user_lines(messages)
+    line = current if is_constraint(current) else classified_text(state)
+    refer = read_uploaded_file(current, messages) or read_uploaded_file(line, messages)
+    spoken = last_assistant_line(messages) if refer else ""
+    reply = clip_for_reply(spoken, 400) if spoken else ""
+    document = latest_upload_excerpt(deps().settings)[1] if refer else ""
+    request = search_text(line, earlier, reply=reply, document=document)
+    required = current if is_constraint(current) else ""
+    # שני החיפושים רצים יחד. הראשון שחוזר נשלח למסך לפני שהשני נגמר
+    rag_jobs, web_jobs = await _pair_racing(jobs, request, required)
+    picked = _mix_sources(rag_jobs, web_jobs)
+    if not picked:
+        board = _shortlist(jobs, request, required=required)
+        origin = "web" if deps().settings.jobs_source == "greenhouse" else "board"
+        picked = _with_origin(board, origin)
+        _publish(picked)
+    if not picked:
+        return {
+            "jobs": [],
+            "answer": t("status.no_match", language_of(state)),
+            "chain_stop": True,
+            "completed": ["collect_jobs"],
+        }
+    return {"jobs": picked, "chain_stop": False, "completed": ["collect_jobs"]}
 
 
 def fit_analyst(state: JobPilotState) -> dict[str, Any]:
@@ -412,20 +452,109 @@ def _job_prompt(job: dict[str, Any], extra: str) -> tuple[set[str], str]:
     return allowed, user
 
 
+def _mix_sources(rag_jobs: list[dict[str, Any]], web_jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """RAG rows first, then Tavily. When both exist, each side is capped."""
+    # מקור יחיד נשאר באורך הרשימה המלאה. שני מקורות מתחלקים בכרטיס
+    if rag_jobs and web_jobs:
+        rag_jobs = rag_jobs[:_PER_SOURCE]
+        web_jobs = web_jobs[:_PER_SOURCE]
+    seen = {str(item.get("job_id") or "") for item in rag_jobs}
+    web_jobs = [item for item in web_jobs if str(item.get("job_id") or "") not in seen]
+    return _with_origin(rag_jobs, "rag") + _with_origin(web_jobs, "tavily")
+
+
 def _with_origin(jobs: list[dict[str, Any]], origin: str) -> list[dict[str, Any]]:
     """Mark every opening the list actually used. The card shows this label."""
     return [{**item, "origin": origin} for item in jobs]
 
 
+def _pair_blocking(
+    jobs: list[dict[str, Any]], request: str, required: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Run the index and Tavily together. Tests read the merged list."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def load_rag() -> list[dict[str, Any]]:
+        return _prefer(_jobs_from_rag(jobs, request), request, required)
+
+    def load_web() -> list[dict[str, Any]]:
+        return _prefer(_jobs_from_web(request), request, required)
+
+    # שני החיפושים עצמם רצים יחד. הקיר הוא הזמן של האיטי, לא סכום שניהם
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        rag = pool.submit(load_rag)
+        web = pool.submit(load_web)
+        return list(rag.result()), list(web.result())
+
+
+async def _pair_racing(
+    jobs: list[dict[str, Any]], request: str, required: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Start both searches, and push each batch as soon as that search returns."""
+    def load_rag() -> list[dict[str, Any]]:
+        return _prefer(_jobs_from_rag(jobs, request), request, required)
+
+    def load_web() -> list[dict[str, Any]]:
+        return _prefer(_jobs_from_web(request), request, required)
+
+    rag_task = asyncio.create_task(asyncio.to_thread(load_rag))
+    web_task = asyncio.create_task(asyncio.to_thread(load_web))
+    pending = {rag_task: "rag", web_task: "tavily"}
+    found: dict[str, list[dict[str, Any]]] = {"rag": [], "tavily": []}
+    while pending:
+        done, _waiting = await asyncio.wait(set(pending), return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            kind = pending.pop(task)
+            rows = list(task.result())
+            found[kind] = rows
+            origin = "rag" if kind == "rag" else "tavily"
+            # המנה הראשונה יוצאת מיד. השאר של מקור יחיד יוצאים רק כשהשני ריק
+            _publish(_with_origin(rows[:_PER_SOURCE], origin))
+        await asyncio.sleep(0)
+    rag_rows = found["rag"]
+    web_rows = found["tavily"]
+    if rag_rows and not web_rows:
+        _publish(_with_origin(rag_rows[_PER_SOURCE:_SHORTLIST], "rag"))
+    if web_rows and not rag_rows:
+        _publish(_with_origin(web_rows[_PER_SOURCE:_SHORTLIST], "tavily"))
+    return rag_rows, web_rows
+
+
+def _publish(jobs: list[dict[str, Any]]) -> None:
+    """Push a preview to the SSE stream. Outside a streamed run this does nothing."""
+    if not jobs:
+        return
+    try:
+        from langgraph.config import get_stream_writer
+
+        writer = get_stream_writer()
+    except Exception:
+        return
+    writer({"type": "jobs", "jobs": [_preview_card(item) for item in jobs]})
+
+
+def _preview_card(job: dict[str, Any]) -> dict[str, Any]:
+    """A row the screen can show before the fit score exists."""
+    return {
+        "job_id": job.get("job_id"),
+        "title": job.get("title"),
+        "company": job.get("company"),
+        "url": job.get("url") or "",
+        "origin": _shown_origin(job),
+    }
+
+
 def _shown_origin(job: dict[str, Any]) -> str:
     """The label the card may show: rag, web, or board."""
     origin = str(job.get("origin") or "").strip()
-    if origin in {"rag", "web", "board"}:
+    if origin in {"rag", "tavily", "web", "board"}:
         return origin
     source = str(job.get("source") or "").casefold()
     if source == "rag":
         return "rag"
-    if source in {"tavily", "web", "exa"}:
+    if source == "tavily":
+        return "tavily"
+    if source in {"web", "exa"}:
         return "web"
     return "board"
 
@@ -682,12 +811,33 @@ def _cap_pending(state: JobPilotState, pending: list[dict[str, Any]]) -> list[di
     if len(pending) <= _FIT_CAP:
         return pending
     wanted = _tokens(classified_text(state))
-    ranked: list[tuple[int, int, dict[str, Any]]] = []
-    for index, job in enumerate(pending):
+
+    def rank(index: int, job: dict[str, Any]) -> tuple[int, int, dict[str, Any]]:
         covered = _tokens(str(job.get("title") or "")) | _tokens(str(job.get("description") or ""))
-        ranked.append((len(wanted & covered), -index, job))
-    ranked.sort(reverse=True)
-    return [job for _score, _index, job in ranked[:_FIT_CAP]]
+        return (len(wanted & covered), -index, job)
+
+    # כשיש RAG וגם Tavily, לפחות משרה אחת מכל מקור נכנסת לדירוג
+    by_origin: dict[str, list[tuple[int, int, dict[str, Any]]]] = {}
+    for index, job in enumerate(pending):
+        by_origin.setdefault(_shown_origin(job), []).append(rank(index, job))
+    chosen: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    if len(by_origin) > 1:
+        for rows in by_origin.values():
+            rows.sort(reverse=True)
+            job = rows[0][2]
+            job_id = str(job.get("job_id") or "")
+            if job_id in seen:
+                continue
+            seen.add(job_id)
+            chosen.append(job)
+    rest = [rank(index, job) for index, job in enumerate(pending) if str(job.get("job_id") or "") not in seen]
+    rest.sort(reverse=True)
+    for _score, _index, job in rest:
+        if len(chosen) >= _FIT_CAP:
+            break
+        chosen.append(job)
+    return chosen[:_FIT_CAP]
 
 
 def _fit_rank_for(state: JobPilotState, job_id: str) -> int:

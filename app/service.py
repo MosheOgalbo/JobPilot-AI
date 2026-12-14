@@ -278,7 +278,25 @@ class JobPilotService:
                 return
             interrupted = False
             try:
-                async for update in self.graph.astream(payload, _config(thread_id), stream_mode="updates"):
+                async for item in self.graph.astream(
+                    payload, _config(thread_id), stream_mode=["updates", "custom"]
+                ):
+                    mode, update = _stream_part(item)
+                    if mode == "custom":
+                        if isinstance(update, dict) and update.get("type") == "step":
+                            node_name = str(update.get("node") or "")
+                            nodes.append(node_name)
+                            yield _event(
+                                "step",
+                                {"node": node_name, "label": _step_label(node_name, lang)},
+                                chosen,
+                                thread_id,
+                            )
+                            continue
+                        # משרות שהגיעו לפני שהחיפוש השני נגמר. הציון מגיע אחר כך בכרטיס
+                        if isinstance(update, dict) and update.get("type") == "jobs":
+                            yield _event("jobs", {"jobs": update.get("jobs") or [], "preview": True}, chosen, thread_id)
+                        continue
                     if not isinstance(update, dict):
                         continue
                     for node, value in update.items():
@@ -682,6 +700,15 @@ def _step_label(node: str, lang: Lang) -> str:
         return t(key, lang)
     except KeyError:
         return node
+
+
+def _stream_part(item: Any) -> tuple[str, Any]:
+    """Split a mixed stream chunk into its mode and payload."""
+    if isinstance(item, tuple) and len(item) == 2 and item[0] in {"updates", "custom"}:
+        return str(item[0]), item[1]
+    if isinstance(item, tuple) and len(item) == 3 and item[1] in {"updates", "custom"}:
+        return str(item[1]), item[2]
+    return "updates", item
 
 
 def _interrupt_value(value: Any) -> dict[str, Any]:

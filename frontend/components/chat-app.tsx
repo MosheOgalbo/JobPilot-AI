@@ -80,6 +80,27 @@ export function ChatApp() {
       setStatus("");
       showAnswer(String(event.data.text || ""));
     }
+    if (event.event === "jobs") {
+      const incoming = Array.isArray(event.data.jobs) ? (event.data.jobs as Pending["jobs"]) : [];
+      setPending((current) => {
+        const previous = current?.type === "select_job" ? current.jobs || [] : [];
+        const seen = new Set(previous.map((job) => job.job_id));
+        const jobs = [...previous];
+        for (const job of incoming || []) {
+          if (!job.job_id || seen.has(job.job_id)) continue;
+          seen.add(job.job_id);
+          jobs.push(job);
+        }
+        const card: Pending = {
+          type: "select_job",
+          preview: true,
+          jobs,
+          question: t("status.pick_job"),
+        };
+        pendingRef.current = card;
+        return card;
+      });
+    }
     if (event.event === "interrupt") {
       setStatus("");
       liveAnswer.current = null;
@@ -280,6 +301,11 @@ export function ChatApp() {
   useLayoutEffect(() => {
     const node = scroller.current;
     if (!node || !pinned.current) return;
+    const card = node.querySelector("[data-decision-card]");
+    if (card) {
+      card.scrollIntoView({ block: "nearest" });
+      return;
+    }
     node.scrollTop = node.scrollHeight;
   }, [entries, pending, status, waiting, notice, queuedNote]);
 

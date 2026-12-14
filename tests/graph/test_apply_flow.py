@@ -158,8 +158,8 @@ def test_every_opening_is_scored_and_the_model_sees_evidence_text() -> None:
     assert [item["job_id"] for item in _card(paused)["jobs"]] == ["high", "low"]
 
 
-def test_job_search_uses_the_index_before_tavily() -> None:
-    """A ranked opening skips Tavily. An empty index is what calls the web."""
+def test_job_search_shows_the_index_and_tavily() -> None:
+    """Index rows stay first. Tavily rows are added beside them and labeled."""
     from langchain_core.messages import HumanMessage
 
     from app.graph.nodes.common import bind_deps
@@ -185,17 +185,80 @@ def test_job_search_uses_the_index_before_tavily() -> None:
     )
     bind_deps(ports)
     ranked = collect_jobs({"messages": [HumanMessage(content="מצא משרת נתונים")]})
-    assert [item["job_id"] for item in ranked["jobs"]] == ["2002"]
-    assert ranked["jobs"][0]["origin"] == "rag"
-    assert web_calls == []
+    assert ranked["jobs"][0]["job_id"] == "2002"
+    assert [item["origin"] for item in ranked["jobs"]] == ["rag", "tavily"]
+    assert ranked["jobs"][1]["url"] == "https://example.com/backend"
+    assert web_calls == ["מצא משרת נתונים"]
 
     ports.search_jobs = lambda _query: []
     bind_deps(ports)
     fallback = collect_jobs({"messages": [HumanMessage(content="מצא משרת נתונים")]})
-    assert web_calls == ["מצא משרת נתונים"]
+    assert web_calls == ["מצא משרת נתונים", "מצא משרת נתונים"]
     assert fallback["jobs"][0]["source"] == "tavily"
-    assert fallback["jobs"][0]["origin"] == "web"
+    assert fallback["jobs"][0]["origin"] == "tavily"
     assert fallback["jobs"][0]["url"] == "https://example.com/backend"
+
+
+def test_the_faster_source_is_streamed_before_the_slower_one() -> None:
+    """RAG can reach the stream while Tavily is still running."""
+    import asyncio
+    import time
+
+    from langchain_core.messages import HumanMessage
+
+    from app.graph.builder import build_graph
+
+    def web(_query: str) -> dict[str, object]:
+        time.sleep(0.45)
+        return {
+            "provider": "tavily",
+            "results": [{"title": "Remote backend", "url": "https://example.com/backend", "snippet": "Python"}],
+        }
+
+    ports, _writers = deps_for(
+        intent("apply"),
+        fit(),
+        fit(),
+        list_jobs=lambda: [{"job_id": "9", "title": "רופא", "description": "מחלקה"}],
+        search_jobs=lambda _query: [
+            {
+                "source": "dev-roles#dev101",
+                "text": "Python React",
+                "evidence_id": "abc",
+                "section": "Full Stack",
+                "company": "Studio",
+            }
+        ],
+        web_search=web,
+    )
+    graph = build_graph(ports)
+
+    async def _go() -> float:
+        started = time.perf_counter()
+        async for item in graph.astream(
+            {"messages": [HumanMessage(content="מצא משרת backend")]},
+            {"configurable": {"thread_id": "race-sources"}},
+            stream_mode=["updates", "custom"],
+        ):
+            mode, payload = _stream_item(item)
+            if mode != "custom" or not isinstance(payload, dict) or payload.get("type") != "jobs":
+                continue
+            origins = [row.get("origin") for row in payload.get("jobs") or [] if isinstance(row, dict)]
+            if "rag" in origins:
+                return time.perf_counter() - started
+        return -1.0
+
+    elapsed = asyncio.run(_go())
+    assert 0 < elapsed < 0.35
+
+
+def _stream_item(item: object) -> tuple[str, object]:
+    """The same shapes the service accepts from a mixed stream."""
+    if isinstance(item, tuple) and len(item) == 2 and item[0] in {"updates", "custom"}:
+        return str(item[0]), item[1]
+    if isinstance(item, tuple) and len(item) == 3 and item[1] in {"updates", "custom"}:
+        return str(item[1]), item[2]
+    return "updates", item
 
 
 def test_a_rag_opening_keeps_the_indexed_title() -> None:
