@@ -35,6 +35,19 @@ def deps() -> GraphDeps:
     return _deps
 
 
+def classified_text(state: JobPilotState) -> str:
+    """Normalized Hebrew when preprocess ran. Otherwise the raw user line."""
+    results = state.get("nlp_results") or []
+    if results:
+        last = results[-1]
+        if isinstance(last, dict):
+            normalized = str(last.get("normalized_text") or "").strip()
+            # נירמול ריק לא מחליף את מה שהמשתמש באמת כתב
+            if normalized:
+                return normalized
+    return last_user_text(state)
+
+
 def last_user_text(state: JobPilotState) -> str:
     """The latest human message. Tool and model messages are ignored."""
     messages = state.get("messages") or []
@@ -116,7 +129,7 @@ def model_messages(state: JobPilotState, prompt_name: str, user_text: str) -> li
     if len(seen) > 32:
         del seen[:-32]
     lang = language_of(state)
-    # הזיכרון נכנס להוראת המערכת. טקסט המשתמש נשאר הבקשה הנוכחית בלבד
+    # הזיכרון הוא הודעת משתמש נפרדת, לא הוראת מערכת. הבקשה הנוכחית נשארת אחרונה
     stored = str(state.get("session_summary") or "").strip()
     summary = stored or session_from_messages(list(state.get("messages") or []))
     remembered = state.get("user_memory") or []
@@ -126,13 +139,12 @@ def model_messages(state: JobPilotState, prompt_name: str, user_text: str) -> li
         # הסף מגיע מההגדרות, לא מספר קשיח בתוך קובץ הפרומפט
         settings = deps().settings
         system = f"{system}\nintent_confidence_threshold={settings.intent_confidence_threshold}\n"
+    messages: list[dict[str, str]] = [{"role": "system", "content": system}]
     preface = memory_preface(summary, lines)
     if preface:
-        system = f"{system}\n\n{preface}"
-    return [
-        {"role": "system", "content": system},
-        {"role": "user", "content": user_text},
-    ]
+        messages.append({"role": "user", "content": preface})
+    messages.append({"role": "user", "content": user_text})
+    return messages
 
 
 def invoke_prepared(role: str, schema: type[BaseModel], messages: list[dict[str, str]]) -> BaseModel:

@@ -35,8 +35,10 @@ smoke:           ## end-to-end proof with offline model + fixtures
 	$(PY) -m scripts.smoke_e2e
 eval:            ## offline evals (uploads to LangSmith only if a key is set)
 	$(PY) -m evals.run
+eval-chat:       ## live chat questions against the configured model (needs a key)
+	$(PY) -m evals.chat_quality
 demo:            ## the scripted 7-minute demo for the course presentation
 	$(PY) -m scripts.demo
 run:             ## start the API + UI on http://127.0.0.1:8000
 	$(PY) -m uvicorn app.api.main:app --reload
-.PHONY: help setup examples check-env db-up app-up db-down db-reset seed test test-int lint fmt typecheck smoke eval demo run
+.PHONY: help setup examples check-env db-up app-up db-down db-reset seed test test-int lint fmt typecheck smoke eval eval-chat demo run

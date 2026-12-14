@@ -132,6 +132,14 @@ def test_prod_requires_an_api_key() -> None:
     assert any(item.variable == "API_KEY" and item.severity == "error" for item in problems)
 
 
+def test_a_non_local_bind_requires_an_api_key() -> None:
+    """Localhost may start without a key. Any other host may not."""
+    open_host = validate_settings_at_startup(_settings(api_host="0.0.0.0", approval_secret=SecretStr("x" * 32)))
+    local = validate_settings_at_startup(_settings(api_host="127.0.0.1", approval_secret=SecretStr("x" * 32)))
+    assert any(item.variable == "API_KEY" and item.severity == "error" for item in open_host)
+    assert not any(item.variable == "API_KEY" for item in local)
+
+
 def test_prod_rejects_published_example_secret() -> None:
     """The CI example is rejected in prod, and the value is not in the table."""
     problems = validate_settings_at_startup(_settings(app_env="prod", approval_secret=SecretStr(CI_APPROVAL_SECRET)))

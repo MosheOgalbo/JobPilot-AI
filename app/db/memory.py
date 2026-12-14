@@ -99,7 +99,7 @@ def session_from_messages(messages: list[object]) -> str:
 
 
 def memory_preface(session_summary: str, lines: list[str]) -> str:
-    """Data for the system prompt. It is not a user instruction."""
+    """Data for a user message. It is not a system instruction."""
     blocks: list[str] = []
     summary = session_summary.strip()
     if summary:
@@ -135,6 +135,38 @@ def facts_from_state(profile_id: str, thread_id: str, state: dict[str, object]) 
     ):
         facts.append(MemoryFact(profile_id, "last_write", "outcome", "draft_saved", thread_id))
     return [item for item in facts if item.kind in _KINDS and item.content]
+
+
+def combine_profile_memory(current: str, others: list[str], facts: list[str]) -> Recalled:
+    """This chat first, then other chats of the same profile. Facts are not filtered by thread."""
+    parts: list[str] = []
+    for block in (current, *others):
+        cleaned = block.strip()
+        # אותו תקציר לא נכפל כשהתור הנוכחי כבר נשמר
+        if cleaned and cleaned not in parts:
+            parts.append(cleaned)
+    summary = "\n".join(parts)
+    if len(summary) > _MAX_SUMMARY:
+        summary = summary[-_MAX_SUMMARY:]
+    return Recalled(session_summary=summary, lines=list(facts))
+
+
+def load_other_summaries(conn: Connection, profile_id: str, thread_id: str) -> list[str]:
+    """Summaries from the user's other chats. The current thread is loaded apart."""
+    if not profile_id:
+        return []
+    rows = conn.execute(
+        text(
+            """
+            SELECT summary FROM sessions
+            WHERE profile_id = :profile_id AND thread_id <> :thread_id
+            ORDER BY updated_at DESC
+            LIMIT 6
+            """
+        ),
+        {"profile_id": profile_id, "thread_id": thread_id or ""},
+    ).scalars()
+    return [str(item) for item in rows if str(item or "").strip()]
 
 
 def render_fact(kind: str, memory_key: str, content: str) -> str:
@@ -196,7 +228,7 @@ def upsert_fact(conn: Connection, fact: MemoryFact) -> None:
 
 
 def list_facts(conn: Connection, profile_id: str, limit: int = 12, thread_id: str = "") -> list[str]:
-    """Recent facts. A thread id keeps this session and leaves other chats out."""
+    """Recent facts for the profile. A thread id is optional and is not used by recall."""
     params: dict[str, object] = {"profile_id": profile_id, "limit": limit}
     where = "WHERE profile_id = :profile_id"
     if thread_id:
@@ -250,16 +282,18 @@ class PostgresMemory:
         self._ready = False
 
     def recall(self, thread_id: str, profile_id: str) -> Recalled:
-        """This thread's summary and facts. An empty thread id is the profile list."""
+        """Profile facts plus this chat and the user's other chats. A new thread still sees them."""
         try:
             self._ensure()
             with connection(self._url) as conn:
+                # עובדות לפי פרופיל. סינון לפי thread_id השאיר שיחה חדשה בלי זיכרון
                 summary = load_session(conn, thread_id)
-                lines = list_facts(conn, profile_id, thread_id=thread_id)
+                others = load_other_summaries(conn, profile_id, thread_id)
+                lines = list_facts(conn, profile_id)
         except Exception as exc:
             logger.warning("memory read failed type=%s", type(exc).__name__)
             return Recalled()
-        return Recalled(session_summary=summary, lines=lines)
+        return combine_profile_memory(summary, others, lines)
 
     def remember_turn(self, turn: MemoryTurn) -> None:
         """Store the summary and replace the structured facts."""

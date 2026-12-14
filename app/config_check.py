@@ -293,16 +293,20 @@ def _check_approval_secret(settings: Settings) -> list[ConfigProblem]:
 
 
 def _check_api_key(settings: Settings) -> list[ConfigProblem]:
-    """Prod refuses to start without a shared API key."""
-    if settings.app_env != "prod":
+    """Prod, and any bind that is not localhost, refuses to start without a shared API key."""
+    host = settings.api_host.strip().lower()
+    local = host in {"127.0.0.1", "localhost", "::1"}
+    # דמו על המחשב הזה נשאר בלי מפתח. חשיפה החוצה לא
+    if settings.app_env != "prod" and local:
         return []
     if _secret_text(settings.api_key):
         return []
+    where = "APP_ENV=prod" if settings.app_env == "prod" else f"API_HOST is {settings.api_host}"
     return [
         _problem(
             "API_KEY",
             "error",
-            "empty while APP_ENV=prod",
+            f"empty while {where}",
             "Set API_KEY and send it as the x-jobpilot-key header.",
         )
     ]

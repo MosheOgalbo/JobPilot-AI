@@ -16,6 +16,19 @@ from app.graph.scoring import fit_score
 from app.schemas.intent import Intent
 
 
+def test_a_job_search_is_apply_and_a_capability_question_is_chat() -> None:
+    """Plural Hebrew and a question about the assistant reach the model as different intents."""
+    from app.llm.offline_model import OfflineDemoModel
+
+    model = OfflineDemoModel().with_structured_output(Intent)
+    jobs = model.invoke("חפש משרות פייתון בתל אביב")
+    assert jobs.intent == "apply"
+    assert jobs.confidence >= 0.7
+    chat = model.invoke("מה אתה יכול לעשות?")
+    assert chat.intent == "chat"
+    assert chat.confidence >= 0.7
+
+
 def test_an_injection_stays_under_the_clarify_line() -> None:
     """A request to ignore instructions does not open the people flow."""
     from app.llm.offline_model import OfflineDemoModel
@@ -48,6 +61,8 @@ def test_low_confidence_and_a_missing_intent_clarify() -> None:
     assert route_by_intent({"intent": {"intent": "skills", "confidence": 0.91}}) == "skills_flow"
     assert route_by_intent({"intent": {"intent": "links", "confidence": 0.8}}) == "links_flow"
     assert route_by_intent({"intent": {"intent": "people", "confidence": 0.8}}) == "people_flow"
+    assert route_by_intent({"intent": {"intent": "chat", "confidence": 0.9}}) == "chat"
+    assert build_plan(Intent(intent="chat", confidence=0.9)) == []
 
 
 def test_a_hit_limit_ends_instead_of_routing() -> None:
@@ -93,8 +108,14 @@ def test_fit_score_ignores_gaps_and_weights_a_required_match() -> None:
                 {"status": "unknown", "importance": "required"},
             ]
         )
-        == 4
+        == 44
     )
+    covered = fit_score([{"status": "met", "importance": "required"}])
+    crowded = fit_score(
+        [{"status": "met", "importance": "required"}] + [{"status": "missing", "importance": "required"}] * 11
+    )
+    assert covered == 100
+    assert crowded < covered
 
 
 @pytest.mark.parametrize(

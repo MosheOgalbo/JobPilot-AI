@@ -34,6 +34,7 @@ class AgentModelSpec(TypedDict):
 # luna בלי reasoning: סיווג, דירוג הרשימה, וביקורת ראשונה. terra רק לטיוטה ולביקורת שנכשלה.
 AGENT_MODELS: dict[str, AgentModelSpec] = {
     "supervisor": {"model": "gpt-6-luna", "reasoning_effort": "none", "temperature": 0},
+    "chat": {"model": "gpt-6-luna", "reasoning_effort": "none", "temperature": 0.3},
     "fit_analyst": {"model": "gpt-6-luna", "reasoning_effort": "none", "temperature": 0},
     "skills_planner": {"model": "gpt-6-luna", "reasoning_effort": "none"},
     "critic": {"model": "gpt-6-luna", "reasoning_effort": "none", "temperature": 0},

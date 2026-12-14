@@ -23,7 +23,15 @@ from app.graph.conversation import (
 )
 from app.graph.limits import limit_reason, limit_update, remaining_calls
 from app.graph.nodes.approval import approved_write_call, build_preview, rejection_answer
-from app.graph.nodes.common import ask, deps, invoke_prepared, language_of, last_user_text, model_messages
+from app.graph.nodes.common import (
+    ask,
+    classified_text,
+    deps,
+    invoke_prepared,
+    language_of,
+    last_user_text,
+    model_messages,
+)
 from app.graph.routing import route_after_critic, route_after_escalate, route_after_select
 from app.graph.scoring import fit_score
 from app.graph.session_lookup import earlier_user_lines
@@ -66,6 +74,8 @@ def build_apply_flow() -> CompiledStateGraph[Any, Any, Any, Any]:
 
 
 _SHORTLIST = 6
+# שלוש משרות מובילות נכנסות למודל. השאר נשארות בכרטיס בלי לצרוך את תקציב הביקורת
+_FIT_CAP = 3
 _FIT_WORKERS = 4
 # מודל עם איטרטור תשובות אחד נשאר סדרתי, אחרת סדר הראיות בבדיקה מתהפך
 _SEQUENTIAL_MODELS = frozenset({"ScriptedChatModel", "FailingChatModel", "OfflineDemoModel", "GenericFakeChatModel"})
@@ -116,7 +126,9 @@ def collect_jobs(state: JobPilotState) -> dict[str, Any]:
         if held:
             return {"jobs": held, "chain_stop": False, "completed": ["collect_jobs"]}
     earlier = earlier_user_lines(list(state.get("messages") or []))
-    request = search_text(current, earlier)
+    # אילוץ כמו «רק » נשאר על הנוסח המקורי. חיפוש חדש משתמש בנירמול
+    line = current if is_constraint(current) else classified_text(state)
+    request = search_text(line, earlier)
     required = current if is_constraint(current) else ""
     # קודם האינדקס. Tavily נכנס רק כשאין בו משרה שעומדת באילוץ
     picked = _prefer(_jobs_from_rag(jobs, request), request, required)
@@ -141,6 +153,7 @@ def fit_analyst(state: JobPilotState) -> dict[str, Any]:
     running = cast(JobPilotState, dict(state))
     known = {str(item.get("job_id") or "") for item in state.get("job_fits") or [] if str(item.get("job_id") or "")}
     pending = [job for job in state.get("jobs") or [] if str(job.get("job_id") or "") not in known]
+    pending = _cap_pending(state, pending)
     if not pending:
         return {"job_fits": [], "completed": ["fit_analyst"]}
     model = deps().model_for("fit_analyst")
@@ -629,6 +642,19 @@ def _card_score(card: dict[str, Any]) -> int:
     return 0
 
 
+def _cap_pending(state: JobPilotState, pending: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The openings the model may score. Word overlap picks which three, when there are more."""
+    if len(pending) <= _FIT_CAP:
+        return pending
+    wanted = _tokens(classified_text(state))
+    ranked: list[tuple[int, int, dict[str, Any]]] = []
+    for index, job in enumerate(pending):
+        covered = _tokens(str(job.get("title") or "")) | _tokens(str(job.get("description") or ""))
+        ranked.append((len(wanted & covered), -index, job))
+    ranked.sort(reverse=True)
+    return [job for _score, _index, job in ranked[:_FIT_CAP]]
+
+
 def _fit_rank_for(state: JobPilotState, job_id: str) -> int:
     """The score already stored for this opening, or zero."""
     for fit in state.get("job_fits") or []:
@@ -665,27 +691,46 @@ def _fit_with_known_ids(fit: JobFit, allowed: set[str], job_id: str) -> dict[str
 
 
 def _draft_with_known_ids(draft: ApplicationDraft, allowed: set[str], job_id: str) -> dict[str, Any]:
-    """Keep only claims whose ids were retrieved in this run."""
+    """Keep only claims whose ids were retrieved. Drop those sentences from the body too."""
     claims: list[dict[str, Any]] = []
+    dropped: list[str] = []
     for claim in draft.claims:
         ids = experience_citations(claim.evidence_ids, allowed)
         # כתובת אתר לא נשארת בטענה, גם אם המודל הדביק אותה כמזהה
         if not ids:
+            dropped.append(claim.sentence)
             continue
         claims.append({"sentence": claim.sentence, "evidence_ids": ids})
     return {
         "job_id": draft.job_id or job_id,
         "subject": draft.subject,
-        "body": draft.body,
+        "body": _body_without(draft.body, dropped),
         "language": draft.language,
         "claims": claims,
+        "dropped_sentences": dropped,
     }
+
+
+def _body_without(body: str, dropped: list[str]) -> str:
+    """Remove a sentence that lost its evidence. Framing that was never a claim stays."""
+    kept = body
+    for sentence in dropped:
+        cleaned = sentence.strip()
+        if cleaned and cleaned in kept:
+            kept = kept.replace(cleaned, " ")
+    kept = re.sub(r"\s+", " ", kept).strip()
+    # גוף שהמשפט לא הופיע בו נשאר. מחיקה ריקה לא מוחקת את המכתב
+    return kept or body.strip()
 
 
 def _unsupported_claims(draft: dict[str, Any], allowed: set[str]) -> list[str]:
     """Issues the code can prove without trusting the critic model."""
     claims = draft.get("claims") or []
     issues: list[str] = []
+    dropped = [str(item) for item in (draft.get("dropped_sentences") or []) if str(item).strip()]
+    # טענה שנזרקה לא נעלמת בשקט. הביקורת רואה אותה
+    if dropped:
+        issues.append("unsupported sentence removed")
     # גוף בלי אף טענה ששרדה את הסינון הוא טיוטה בלי כיסוי
     if str(draft.get("body") or "").strip() and not claims:
         issues.append("draft has no supported claims")

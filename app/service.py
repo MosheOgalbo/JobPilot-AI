@@ -24,7 +24,7 @@ from app.graph.builder import build_graph
 from app.graph.conversation import decision_for_card, is_constraint
 from app.graph.deps import GraphDeps, WritePort
 from app.graph.limits import begin_request, end_request
-from app.graph.session_lookup import clip_for_reply, names_a_task, repeated_answer
+from app.graph.session_lookup import repeated_answer
 from app.graph.smalltalk import attachment_name, is_attachment_only, is_smalltalk
 from app.i18n.catalog import Lang, t
 from app.llm.factory import create_agent_models
@@ -612,8 +612,6 @@ async def _session_reply(graph: Any, thread_id: str, text: str, lang: Lang) -> d
         snapshot = await graph.aget_state(_config(thread_id))
     except Exception as exc:
         logger.warning("session lookup failed type=%s", type(exc).__name__)
-        if _unrelated(text, [], ""):
-            return {"answer": t("chat.off_topic", lang, text=clip_for_reply(text))}
         return None
     values = dict(getattr(snapshot, "values", None) or {})
     messages = list(values.get("messages") or [])
@@ -622,19 +620,8 @@ async def _session_reply(graph: Any, thread_id: str, text: str, lang: Lang) -> d
     answer = repeated_answer(messages, text)
     if answer:
         return {"answer": answer}
-    # אין משימה ואין שיחה קודמת. לא מפעילים מודל ולא מציגים שלבי מערכת
-    if _unrelated(text, messages, str(values.get("selected_job_id") or "")):
-        return {"answer": t("chat.off_topic", lang, text=clip_for_reply(text))}
+    # שורה שאינה ברכה מגיעה לסופרוויזור. הוא בוחר chat או משימה
     return None
-
-
-def _unrelated(text: str, messages: list[object], selected_job_id: str) -> bool:
-    """True when this line is not a job task and this chat has not started one."""
-    if names_a_task(text) or is_smalltalk(text) or is_attachment_only(text):
-        return False
-    if selected_job_id.strip():
-        return False
-    return not any(names_a_task(_content(message)) for message in messages if getattr(message, "type", "") == "human")
 
 
 def _last_human(messages: list[object]) -> str:

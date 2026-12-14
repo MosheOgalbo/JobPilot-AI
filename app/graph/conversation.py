@@ -74,7 +74,8 @@ def decision_for_card(message: str, card: dict[str, object]) -> dict[str, object
     """A chat line that answers the open card. None leaves the card waiting."""
     kind = str(card.get("type") or "")
     if kind == "select_job":
-        jobs = [item for item in (card.get("jobs") or []) if isinstance(item, dict)]
+        raw_jobs = card.get("jobs")
+        jobs = [item for item in raw_jobs if isinstance(item, dict)] if isinstance(raw_jobs, list) else []
         picked = ordinal_job_id(message, jobs) or _label_job_id(message, jobs)
         if picked:
             return {"type": "select", "job_id": picked}

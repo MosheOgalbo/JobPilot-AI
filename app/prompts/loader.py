@@ -20,6 +20,7 @@ PromptName = Literal[
     "skill_planner",
     "link_finder",
     "networking",
+    "chat",
 ]
 PromptLang = Literal["he", "en"]
 

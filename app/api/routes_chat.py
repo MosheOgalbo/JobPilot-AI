@@ -22,10 +22,20 @@ async def chat(
 ) -> AsyncIterator[ServerSentEvent]:
     """Start or continue a thread and stream its steps."""
     if start.resume_decision is not None:
-        payload = service.resume_payload(start.resume_decision, start.body.message)
+        events = service.stream(
+            service.resume_payload(start.resume_decision, start.body.message),
+            start.thread_id,
+            lang=start.lang,
+            run_id=start.run_id,
+        )
     else:
-        payload = service.chat_payload(start.body.message, start.thread_id, start.run_id, start.lang, start.profile_id)
-    async for event in as_sse(service.stream(payload, start.thread_id, lang=start.lang, run_id=start.run_id)):
+        events = service.stream(
+            service.chat_payload(start.body.message, start.thread_id, start.run_id, start.lang, start.profile_id),
+            start.thread_id,
+            lang=start.lang,
+            run_id=start.run_id,
+        )
+    async for event in as_sse(events):
         yield event
 
 

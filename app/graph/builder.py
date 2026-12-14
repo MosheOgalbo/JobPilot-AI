@@ -11,6 +11,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from app.graph.deps import GraphDeps
+from app.graph.nodes.chat import chat_turn
 from app.graph.nodes.common import bind_deps
 from app.graph.nodes.plan import advance, compose
 from app.graph.nodes.preprocess import preprocess_hebrew, route_from_start
@@ -54,6 +55,7 @@ def build_graph(
     graph.add_node("preprocess_hebrew", preprocess_hebrew)
     graph.add_node("supervisor", supervisor)
     graph.add_node("clarify", clarify)
+    graph.add_node("chat", chat_turn)
     graph.add_node("apply_flow", _wrap(build_apply_flow(), _APPLY_KEYS, blank=("jobs", "job_fits")))
     graph.add_node("skills_flow", _wrap(build_skills_flow(), _SKILL_KEYS, blank=("nlp_results",)))
     graph.add_node("links_flow", _wrap(build_links_flow(), _LINK_KEYS, blank=("links",)))
@@ -66,8 +68,9 @@ def build_graph(
     graph.add_conditional_edges(
         "supervisor",
         route_by_intent,
-        ["clarify", "apply_flow", "skills_flow", "links_flow", "people_flow", "respond"],
+        ["clarify", "chat", "apply_flow", "skills_flow", "links_flow", "people_flow", "respond"],
     )
+    graph.add_edge("chat", "respond")
     graph.add_edge("clarify", "supervisor")
     for name in ("apply_flow", "skills_flow", "links_flow", "people_flow"):
         graph.add_edge(name, "advance")

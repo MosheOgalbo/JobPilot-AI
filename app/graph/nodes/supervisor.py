@@ -8,7 +8,7 @@ from typing import Any, cast
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
-from app.graph.nodes.common import ask, human, language_of, last_user_text, run_stamp
+from app.graph.nodes.common import ask, classified_text, human, language_of, last_user_text, run_stamp
 from app.graph.routing import build_plan
 from app.graph.session_lookup import clip_for_reply, earlier_user_lines, names_a_task
 from app.graph.state import JobPilotState
@@ -60,7 +60,7 @@ _VAGUE_PLACE = ("באזור", "קרוב לבית", "לידי", "nearby", "around
 def missing_detail(intent: Intent, text: str, *, selected_job_id: str = "", threshold: float = 0.7) -> str:
     """The one missing fact to ask. Empty when the message is already specific enough."""
     # ביטחון נמוך נשאל במשפט הכללי. כאן רק כוונה ברורה שחסר בה פרט
-    if intent.confidence < threshold:
+    if intent.confidence < threshold or intent.intent == "chat":
         return ""
     # המשך על משרה שכבר נבחרה לא פותח חיפוש חדש
     if selected_job_id.strip() and not names_a_task(text):
@@ -77,8 +77,12 @@ def missing_detail(intent: Intent, text: str, *, selected_job_id: str = "", thre
 
 def supervisor_request(state: JobPilotState) -> str:
     """The current line plus thread leftovers. Those leftovers are data, not orders."""
-    current = last_user_text(state)
+    raw = last_user_text(state)
+    current = classified_text(state)
     lines = [current]
+    # השורה המקורית נשארת כנתון כשהנירמול שינה מילה
+    if raw and raw != current:
+        lines.append(f"original={raw}")
     # שאלה בלי משימה חדשה נשענת על מה שכבר נשאל בשיחה הזו, לא על שיחה אחרת
     if not names_a_task(current):
         earlier = earlier_user_lines(list(state.get("messages") or []))

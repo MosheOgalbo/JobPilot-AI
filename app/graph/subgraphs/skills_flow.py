@@ -7,7 +7,7 @@ from typing import Any
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
-from app.graph.nodes.common import ask, deps, language_of, last_user_text
+from app.graph.nodes.common import ask, deps, language_of
 from app.graph.state import JobPilotState
 from app.i18n.catalog import t
 from app.nlp.hebrew_nlp import analyze
@@ -25,10 +25,11 @@ def build_skills_flow() -> CompiledStateGraph[Any, Any, Any, Any]:
 
 
 def skill_planner(state: JobPilotState) -> dict[str, Any]:
-    """Compare requirement lemmas with the profile text, then keep validated URLs."""
+    """Compare requirement lemmas with the evidence bank, then keep validated URLs."""
     if state.get("limit_hit"):
         return {}
-    profile = analyze(last_user_text(state), settings=deps().settings)
+    # הפער נמדד מול הבנק, לא מול משפט הצ'אט. «אני יודע Python» אינו פרופיל
+    profile = analyze(_bank_text(), settings=deps().settings)
     known = {entity.lemma for entity in profile.entities}
     missing = _missing_lemmas(state, known)
     user = f"known_lemmas={sorted(known)}\nmissing_lemmas={missing}\nfits={state.get('job_fits') or []}"
@@ -65,6 +66,16 @@ def skill_planner(state: JobPilotState) -> dict[str, Any]:
         "answer": answer,
         "completed": ["skill_planner"],
     }
+
+
+def _bank_text() -> str:
+    """Profile chunks already in the bank. An empty bank is not the user's sentence."""
+    try:
+        hits = deps().search_evidence("skills experience")
+    except Exception:
+        return ""
+    parts = [str(hit.get("text") or "").strip() for hit in hits if isinstance(hit, dict)]
+    return "\n".join(part for part in parts if part)
 
 
 def _missing_lemmas(state: JobPilotState, known: set[str]) -> list[str]:

@@ -6,13 +6,13 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-IntentName = Literal["apply", "skills", "links", "people"]
+IntentName = Literal["apply", "skills", "links", "people", "chat"]
 
 
 class Intent(BaseModel):
     """One classification of the user's message, plus the entities that were named."""
 
-    intent: IntentName = Field(description="apply, skills, links, or people.")
+    intent: IntentName = Field(description="apply, skills, links, people, or chat.")
     confidence: float = Field(ge=0, le=1, description="1 is certain. Below 0.7 the graph asks a question.")
     follow_up: IntentName | None = Field(
         default=None,

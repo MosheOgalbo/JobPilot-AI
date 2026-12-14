@@ -307,3 +307,22 @@ def test_scripted_apply_transcript(capsys: object) -> None:
     print("resume: approve")
     print("answer:", done["answer"])
     assert "Draft created for Northwind" in done["answer"]
+
+
+def test_a_claim_without_retrieved_evidence_leaves_the_body() -> None:
+    """A sentence whose id was not retrieved is removed, and the critic is told."""
+    from app.graph.subgraphs.apply_flow import _draft_with_known_ids, _unsupported_claims
+    from app.schemas.application_draft import ApplicationDraft
+
+    draft_in = ApplicationDraft(
+        job_id="1001",
+        subject="Backend",
+        body="I built Python services. I would like the role.",
+        claims=[{"sentence": "I built Python services.", "evidence_ids": ["missing-id"]}],
+        language="en",
+    )
+    stored = _draft_with_known_ids(draft_in, set(), "1001")
+    assert stored["claims"] == []
+    assert "I built Python services." not in stored["body"]
+    assert "I would like the role." in stored["body"]
+    assert "unsupported sentence removed" in _unsupported_claims(stored, set())

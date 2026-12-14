@@ -48,24 +48,27 @@ def test_a_scored_job_is_not_sent_to_the_model_again() -> None:
     assert ports.main.calls == 0  # type: ignore[attr-defined]
 
 
-async def test_a_cv_offer_names_the_file_and_an_unrelated_line_stays_local() -> None:
-    """A document offers the next steps. A line with no job task does not call the model."""
+async def test_a_cv_offer_names_the_file_and_chat_answers_without_tools() -> None:
+    """A document offers the next steps. A non-task line is answered in chat, with no write."""
+    from app.llm.offline_model import OfflineDemoModel
     from app.service import _local_reply
 
     offer = _local_reply("צירפתי את המסמך קוח.pdf. הוא בבנק הראיות.", "he")
     assert "קוח.pdf" in offer
     assert "משרות" in offer
-    ports, _writers = deps_for()
+    ports, writers = deps_for()
+    demo = OfflineDemoModel()
+    ports.light = demo
+    ports.main = demo
     graph = build_graph(ports)
     service = JobPilotService(graph, settings=ports.settings)
     payload = service.chat_payload("מה מזג האוויר היום", "off-topic", "run", "he")
     events = [item async for item in service.stream(payload, "off-topic", lang="he", run_id="run")]
     done = next(item for item in events if item["event"] == "done")
-    assert "מה מזג האוויר היום" in done["data"]["answer"]
-    assert "חיפוש עבודה" in done["data"]["answer"]
+    assert "מיומנות" in done["data"]["answer"]
+    assert "לא חיברתי" not in done["data"]["answer"]
     assert not any(item["event"] == "interrupt" for item in events)
-    assert ports.main is not None
-    assert ports.main.calls == 0  # type: ignore[attr-defined]
+    assert all(not recorder.calls for recorder in writers.values())
 
 
 async def test_the_same_question_skips_the_model() -> None:

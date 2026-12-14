@@ -13,6 +13,9 @@ _FLOWS = frozenset({"apply", "skills", "links", "people"})
 
 def build_plan(intent: Intent) -> list[str]:
     """The primary flow, then one different follow-up. Never more than two."""
+    # שיחה חופשית אינה מסלול משימה, ואין לה המשך
+    if intent.intent not in _FLOWS:
+        return []
     plan: list[str] = [intent.intent]
     follow = intent.follow_up
     # אותו מסלול פעמיים אינו בקשה שנייה
@@ -35,6 +38,9 @@ def route_by_intent(state: JobPilotState) -> str:
     if parsed is None or parsed[1] < threshold:
         return "clarify"
     name, _confidence = parsed
+    # שיחה בלי כלים. ביטחון נמוך כבר חזר להבהרה למעלה
+    if name == "chat":
+        return "chat"
     if name not in _FLOWS:
         return "clarify"
     return f"{name}_flow"

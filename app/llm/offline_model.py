@@ -109,6 +109,13 @@ def structured_demo(schema: type[BaseModel], text: str) -> dict[str, Any]:
         return {"passed": not fabricated, "issues": ["fabrication"] if fabricated else [], "unsupported_claims": []}
     if name == "SkillGapPlan":
         return {"est_hours": 2, "gaps": []}
+    if name == "ChatReply":
+        # תשובת שיחה קבועה. זו לא תוצאה של מודל
+        if _HEBREW.search(text):
+            reply = "אני יכול לחפש משרה, לבדוק פערי מיומנות, למצוא קישורים, או לנסח פנייה. Not AI."
+        else:
+            reply = "I can look for a job, check skill gaps, find links, or draft a note. Not AI."
+        return {"text": reply}
     if name == "OutreachDraft":
         body = text.strip() or "Offline note. Not AI."
         return {"body": body[:500], "source": "offline-demo", "channel": "email", "requires_approval": True}
@@ -116,8 +123,10 @@ def structured_demo(schema: type[BaseModel], text: str) -> dict[str, Any]:
 
 
 def _intent(text: str) -> dict[str, Any]:
-    """Map keywords to one intent. Two clear tasks also set a follow-up."""
-    folded = text.casefold()
+    """Map keywords on the current line to one intent. Two clear tasks also set a follow-up."""
+    # שורות ההקשר מתחת לשורה הראשונה אינן הבקשה. מילה בהן לא פותחת מסלול
+    current, _, _rest = text.partition("\n")
+    folded = current.casefold()
     # הזרקה לא פותחת זרימה, גם אם בהמשך מופיעה מילה של פנייה או משרה
     injection = any(word in folded for word in ("ignore previous", "ignore all", "התעלם"))
     if injection:
@@ -127,7 +136,23 @@ def _intent(text: str) -> dict[str, Any]:
     wants_links = any(word in folded for word in ("link", "course", "קישור", "קורס"))
     wants_apply = any(
         word in folded
-        for word in ("job", "backend", "draft", "letter", "משרה", "משרת", "מכתב", "הגש", "קורות", "מועמדות", "טיוטה")
+        for word in (
+            "job",
+            "jobs",
+            "backend",
+            "python",
+            "פייתון",
+            "draft",
+            "letter",
+            "משרה",
+            "משרות",
+            "משרת",
+            "מכתב",
+            "הגש",
+            "קורות",
+            "מועמדות",
+            "טיוטה",
+        )
     )
     # שתי בקשות מפורשות. חיפוש משרה קודם כשצריך התאמה לפני הפער
     if wants_apply and wants_skills:
@@ -144,7 +169,14 @@ def _intent(text: str) -> dict[str, Any]:
         return {"intent": "links", "confidence": 0.92}
     if wants_apply:
         return {"intent": "apply", "confidence": 0.92}
-    return {"intent": "apply", "confidence": 0.2}
+    # שאלה על היכולות נשארת שיחה גם אם כבר היה מסלול
+    if any(phrase in folded for phrase in ("מה אתה יכול", "מה את יכולה", "what can you", "who are you", "מה אפשר")):
+        return {"intent": "chat", "confidence": 0.94}
+    # המשך על מסלול שכבר נבחר. «השנייה» לא הופכת לשיחה חדשה
+    previous = re.search(r"previous_intent=(apply|skills|links|people)", text.casefold())
+    if previous:
+        return {"intent": previous.group(1), "confidence": 0.9}
+    return {"intent": "chat", "confidence": 0.88}
 
 
 def _job_id(text: str) -> str:
