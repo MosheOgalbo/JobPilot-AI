@@ -15,6 +15,9 @@ from typing import Annotated, Literal, Self
 from pydantic import BeforeValidator, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+# הסיסמה שב-compose וב-.env.example. בפרודקשן היא נדחית
+LOCAL_ONLY_DB_PASSWORD = "change-me-local-only"
+
 
 def find_env_file() -> Path:
     """Return the project ``.env`` path, whether or not the file exists yet."""
@@ -129,9 +132,9 @@ class Settings(BaseSettings):
 
     postgres_db: str = "jobpilot"
     postgres_user: str = "jobpilot"
-    postgres_password: SecretStr = SecretStr("change-me-local-only")
+    postgres_password: SecretStr = SecretStr(LOCAL_ONLY_DB_PASSWORD)
     postgres_host_port: int = Field(default=15432, gt=0, le=65535)
-    database_url: str = "postgresql+psycopg://jobpilot:change-me-local-only@127.0.0.1:15432/jobpilot"
+    database_url: str = "postgresql+psycopg://jobpilot:" + LOCAL_ONLY_DB_PASSWORD + "@127.0.0.1:15432/jobpilot"
     checkpoint_db_path: str = "./data/runtime/checkpoints.sqlite"
 
     chroma_persist_dir: str = "./data/runtime/chroma"

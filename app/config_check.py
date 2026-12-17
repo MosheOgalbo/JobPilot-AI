@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 from pydantic import SecretStr, ValidationError
 
 from app.errors import ConfigurationError
-from app.settings import Settings
+from app.settings import LOCAL_ONLY_DB_PASSWORD, Settings
 
 # הערך שמופיע ב-CI. הוא לא סוד אמיתי, ואסור להשתמש בו כש-APP_ENV=prod.
 CI_APPROVAL_SECRET = "ci-only-secret-not-for-prod"
@@ -48,6 +48,7 @@ def validate_settings_at_startup(settings: Settings) -> list[ConfigProblem]:
     problems.extend(_check_approval_secret(settings))
     problems.extend(_check_api_key(settings))
     problems.extend(_check_database(settings))
+    problems.extend(_check_jobs_source(settings))
     problems.extend(_check_gmail(settings))
     problems.extend(_check_hebrew_nlp(settings))
     problems.extend(_check_search_providers(settings))
@@ -222,6 +223,17 @@ def _check_fallbacks(settings: Settings) -> list[ConfigProblem]:
 
 def _check_embedding(settings: Settings) -> list[ConfigProblem]:
     """Require an embedding key only when the primary model is a paid one."""
+    name = settings.embedding_model.strip()
+    # בפרודקשן הטמעת hash אינה מודל. היא לא מחליפה embeddings אמיתיים
+    if settings.app_env == "prod" and (name == "offline:demo" or name.startswith("offline:")):
+        return [
+            _problem(
+                "EMBEDDING_MODEL",
+                "error",
+                "offline stand-in is not allowed while APP_ENV=prod",
+                "Set EMBEDDING_MODEL to a real provider model and provide its key.",
+            )
+        ]
     # במצב offline:demo ההטמעות המקומיות לא קוראות לספק
     if settings.model_name.strip() == "offline:demo":
         return []
@@ -334,12 +346,54 @@ def _check_database(settings: Settings) -> list[ConfigProblem]:
                 "Use postgresql+psycopg://user:password@host:port/dbname",
             )
         ]
+    problems: list[ConfigProblem] = []
+    if settings.app_env == "prod" and _uses_local_db_password(settings, url):
+        problems.append(
+            _problem(
+                "POSTGRES_PASSWORD",
+                "error",
+                "equals the published local password while APP_ENV=prod",
+                "Set a unique POSTGRES_PASSWORD and the same value inside DATABASE_URL.",
+            )
+        )
+    return problems
+
+
+def _uses_local_db_password(settings: Settings, url: str) -> bool:
+    """True when prod is still on the password shipped in the example files."""
+    # ההשוואה מקומית. הערך לא נכנס לטקסט השגיאה
+    if _secret_text(settings.postgres_password) == LOCAL_ONLY_DB_PASSWORD:
+        return True
+    return LOCAL_ONLY_DB_PASSWORD in url
+
+
+def _check_jobs_source(settings: Settings) -> list[ConfigProblem]:
+    """Prod does not serve the bundled fixtures as if they were a live board."""
+    if settings.app_env == "prod" and settings.jobs_source == "fixtures":
+        return [
+            _problem(
+                "JOBS_SOURCE",
+                "error",
+                "fixtures are not allowed while APP_ENV=prod",
+                "Set JOBS_SOURCE=greenhouse.",
+            )
+        ]
     return []
 
 
 def _check_gmail(settings: Settings) -> list[ConfigProblem]:
     """A live Gmail mode needs the OAuth client file on disk."""
+    # קובץ מקומי הוא המצב הבטוח (טיוטה, בלי שליחה). בפרודקשן זה עדיין לא Gmail
     if settings.gmail_mode != "gmail_api":
+        if settings.app_env == "prod":
+            return [
+                _problem(
+                    "GMAIL_MODE",
+                    "warning",
+                    "local_file stores a draft on disk and does not create a Gmail draft",
+                    "Set GMAIL_MODE=gmail_api and provide GMAIL_CREDENTIALS_PATH to use Gmail.",
+                )
+            ]
         return []
     if Path(settings.gmail_credentials_path).is_file():
         return []

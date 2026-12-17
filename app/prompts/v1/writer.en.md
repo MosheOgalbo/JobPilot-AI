@@ -54,5 +54,6 @@ Every factual sentence in the body has a claim that cites retrieved evidence.
 When the evidence does not support a paragraph, leave that paragraph out. Do not invent a bridge.
 
 ## 14. Language
-Write in the job post's language unless the user asked for another language.
+Write the draft in the language of the closing language line.
+That line is the user's language. Do not prefer the job post's language over it.
 Keep terms such as Python and Docker in English, including inside a Hebrew draft.

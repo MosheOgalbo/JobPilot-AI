@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -151,6 +152,12 @@ def test_both_models_down_raises_provider_unavailable() -> None:
         _run_agent(_settings(model_max_retries=2), primary, fallback, sink)
     assert primary.calls == 3
     assert fallback.calls == 3
+
+
+def test_provider_does_not_import_the_private_fallback_sanitizer() -> None:
+    """Fallback switches the model without LangChain's private helper."""
+    source = Path(__file__).resolve().parents[2].joinpath("app/llm/provider.py").read_text(encoding="utf-8")
+    assert "_sanitize_request_for_fallback" not in source
 
 
 def test_fallback_disabled_does_not_call_the_other_model() -> None:

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
+from typing import Any
 
 from app.graph.session_lookup import names_a_task, normalize_question, thread_attached
 
@@ -135,7 +137,7 @@ def answers_with_file(text: str) -> bool:
     )
 
 
-def read_uploaded_file(text: str, messages: list[object]) -> bool:
+def read_uploaded_file(text: str, messages: Sequence[Any]) -> bool:
     """True when this turn should be answered from the saved file, not by another question."""
     if points_at_prior(text) or answers_with_file(text):
         return True

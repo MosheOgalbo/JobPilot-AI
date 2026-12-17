@@ -212,8 +212,8 @@ def fit_analyst(state: JobPilotState) -> dict[str, Any]:
     slots, blocked = _fit_slots(running, len(pending))
     # התקרה עצמה נגמרה. השמירה לטיוטה לא נחשבת עצירה
     if blocked:
-        _value, update = ask(running, "fit_analyst", JobFit, "fit_analyst", "")
-        return {**update, "job_fits": [], "completed": ["fit_analyst"]}
+        _value, blocked_update = ask(running, "fit_analyst", JobFit, "fit_analyst", "")
+        return {**blocked_update, "job_fits": [], "completed": ["fit_analyst"]}
     if slots <= 0:
         return {"job_fits": [], "completed": ["fit_analyst"]}
     pending = pending[:slots]
@@ -937,7 +937,25 @@ def _draft_with_known_ids(draft: ApplicationDraft, allowed: set[str], job_id: st
     }
 
 
+# תקרת המילים מהפרומפט של הכותב. הקוד אוכף אותה, לא רק ההנחיה
+_MAX_DRAFT_WORDS = 180
 _SENTENCE_SPLIT = re.compile(r"[^.!?]+[.!?]?")
+
+
+def _trim_word_limit(
+    kept: list[str],
+    claims: list[dict[str, Any]],
+    dropped: list[str],
+) -> tuple[list[str], list[dict[str, Any]], list[str]]:
+    """Drop sentences from the end until the letter is within the prompt cap."""
+    while kept and len(" ".join(kept).split()) > _MAX_DRAFT_WORDS:
+        removed = kept.pop()
+        # טענה של משפט שנחתך לא נשארת בלי המשפט
+        claims = [item for item in claims if item.get("sentence") != removed]
+        dropped.append(removed)
+    return kept, claims, dropped
+
+
 # ספרה או פועל הישג. «הייתי שמח» בלי זה נשאר מסגור
 _FACT_MARK = re.compile(
     r"\d|(?:\b(?:built|led|worked|developed|designed|shipped|wrote|managed|years)\b)|(?:עבדתי|בניתי|הובלתי|פיתחתי|ניהלתי|כתבתי|שנות)",
@@ -968,6 +986,7 @@ def _body_from_sentences(
             continue
         kept.append(text)
         claims.append({"sentence": text, "evidence_ids": ids})
+    kept, claims, dropped = _trim_word_limit(kept, claims, dropped)
     return " ".join(kept), claims, dropped
 
 
@@ -992,6 +1011,7 @@ def _body_from_legacy(body: str, supported: list[str], dropped_claims: list[str]
             extra.append(sentence)
             continue
         kept.append(sentence)
+    kept, _claims, extra = _trim_word_limit(kept, [], extra)
     return " ".join(kept), extra
 
 

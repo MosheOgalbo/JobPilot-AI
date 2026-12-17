@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import FastAPI
 from pydantic import SecretStr, ValidationError
 
+from app.api.deps import rate_limit_key
 from app.api.http_errors import ERROR_STATUS
 from app.api.rate_limit import TokenBucketLimiter
 from app.errors import JobPilotError, UnauthorizedError
@@ -25,12 +26,23 @@ def attach_live_socket(fastapi_app: FastAPI) -> Any:
     import socketio
 
     settings = _settings_of(fastapi_app)
+    hosts: dict[str, str] = {}
+    fastapi_app.state.socket_hosts = hosts
     server = socketio.AsyncServer(
         async_mode="asgi",
         cors_allowed_origins=list(settings.cors_origins) or ["http://127.0.0.1:3000"],
         logger=False,
         engineio_logger=False,
     )
+
+    @server.on("connect")
+    async def connect(sid: str, environ: dict[str, Any]) -> None:
+        # הכתובת נשמרת ל-rate limit. מזהה מהלקוח לא נכנס לכאן
+        hosts[sid] = _client_host(environ)
+
+    @server.on("disconnect")
+    async def disconnect(sid: str) -> None:
+        hosts.pop(sid, None)
 
     @server.on("chat")
     async def chat(sid: str, data: dict[str, Any] | None = None) -> None:
@@ -57,7 +69,7 @@ async def handle_chat(server: Any, fastapi_app: Any, sid: str, data: dict[str, A
         await _emit_code(server, sid, "unauthorized", lang)
         return
     profile = _profile(settings, body.user_id)
-    if not limiter.allow("user:" + profile):
+    if not limiter.allow(rate_limit_key(settings, _socket_address(fastapi_app, sid))):
         await _emit_code(server, sid, "rate_limited", lang)
         return
     run_id = uuid.uuid4().hex
@@ -84,8 +96,7 @@ async def handle_resume(server: Any, fastapi_app: Any, sid: str, data: dict[str,
     if not _key_ok(settings, presented):
         await _emit_code(server, sid, "unauthorized", lang)
         return
-    profile = _profile(settings, body.user_id)
-    if not limiter.allow("user:" + profile):
+    if not limiter.allow(rate_limit_key(settings, _socket_address(fastapi_app, sid))):
         await _emit_code(server, sid, "rate_limited", lang)
         return
     decision = body.decision.model_dump(exclude_none=True)
@@ -155,6 +166,24 @@ def _key_ok(settings: Settings, presented: str) -> bool:
     if not expected or not presented:
         return False
     return hmac.compare_digest(presented.encode(), expected.encode())
+
+
+def _socket_address(fastapi_app: Any, sid: str) -> str:
+    """The address recorded at connect. A direct test call has none and shares ``local``."""
+    hosts = getattr(fastapi_app.state, "socket_hosts", None)
+    if isinstance(hosts, dict):
+        found = hosts.get(sid)
+        if isinstance(found, str) and found.strip():
+            return found
+    return "local"
+
+
+def _client_host(environ: dict[str, Any]) -> str:
+    """The peer from the ASGI scope. A missing client does not become a free bucket."""
+    client = environ.get("client")
+    if isinstance(client, tuple | list) and client and client[0]:
+        return str(client[0])
+    return "local"
 
 
 def _profile(settings: Settings, user_id: str | None) -> str:

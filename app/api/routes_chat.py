@@ -8,11 +8,19 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
-from app.api.deps import ChatStart, ResumeStart, chat_gate, decision_dict, get_service, resume_gate
+from app.api.deps import (
+    ChatStart,
+    ResumeStart,
+    chat_gate,
+    decision_dict,
+    enforce_api_key,
+    get_service,
+    resume_gate,
+)
 from app.api.sse import as_sse
 from app.service import JobPilotService
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(enforce_api_key)])
 
 
 @router.post("/api/chat", response_class=EventSourceResponse)

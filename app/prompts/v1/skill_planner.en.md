@@ -44,7 +44,9 @@ SkillGapPlan with est_hours and gaps. Each gap names a skill, hours, and optiona
 est_hours is greater than zero. Every gap hour estimate is greater than zero.
 
 ## 13. Failure
-When nothing is missing, return an empty gap list rather than a made-up skill.
+When nothing is missing, do not invent a skill.
+An empty gap list is not a valid plan, because est_hours must be greater than zero.
+Do not add a skill only to satisfy that number.
 
 ## 14. Language
 Explanations follow the user's language. Keep product names in English.

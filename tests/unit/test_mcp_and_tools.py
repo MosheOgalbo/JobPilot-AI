@@ -263,6 +263,31 @@ def test_read_tool_retries_a_timeout_and_a_write_is_not_wrapped() -> None:
     assert wrapped.metadata["jobpilot_retry"] is True
 
 
+def test_read_tool_waits_between_timeout_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The configured delay is the pause between READ retries. Zero stays instant."""
+    settings = _settings(tool_timeout_seconds=1, tool_max_retries=1, tool_retry_delay_seconds=0.5)
+    slept: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    monkeypatch.setattr("app.mcp.client.asyncio.sleep", fake_sleep)
+    calls = {"n": 0}
+
+    async def flaky(query: str) -> str:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise TimeoutError("slow")
+        return "ok"
+
+    tool = StructuredTool.from_function(coroutine=flaky, name="evidence_search", description="read")
+    from app.mcp.client import _with_read_policy
+
+    wrapped = _with_read_policy(tool, settings)
+    assert asyncio.run(wrapped.ainvoke({"query": "python"})) == "ok"
+    assert slept == [0.5]
+
+
 def test_mcp_child_receives_the_approval_secret_and_database_url() -> None:
     """The stdio child env carries the parent settings, not only a safe PATH."""
     from app.mcp.client import child_env, server_config

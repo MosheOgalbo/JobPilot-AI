@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
+from typing import Any
 
 _SPACE = re.compile(r"\s+")
 # מילים של משימה. בלי אחת מהן, השאלה הקודמת בשיחה הזו היא ההקשר
@@ -53,7 +55,7 @@ def names_a_task(text: str) -> bool:
     return any(word in folded for word in _TASK_WORDS)
 
 
-def thread_attached(messages: list[object]) -> bool:
+def thread_attached(messages: Sequence[Any]) -> bool:
     """True when this thread already saved a file. A vague search can use that file."""
     for message in messages:
         if getattr(message, "type", "") != "human":
@@ -66,7 +68,7 @@ def thread_attached(messages: list[object]) -> bool:
     return False
 
 
-def last_assistant_line(messages: list[object]) -> str:
+def last_assistant_line(messages: Sequence[Any]) -> str:
     """The assistant reply before the current user line. Empty when this thread has none."""
     seen_human = False
     for message in reversed(messages):
@@ -80,7 +82,7 @@ def last_assistant_line(messages: list[object]) -> str:
     return ""
 
 
-def earlier_user_lines(messages: list[object]) -> list[str]:
+def earlier_user_lines(messages: Sequence[Any]) -> list[str]:
     """User lines before the current one. The latest line is the request."""
     lines: list[str] = []
     for message in messages:

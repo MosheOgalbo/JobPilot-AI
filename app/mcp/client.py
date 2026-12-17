@@ -109,6 +109,9 @@ def _with_read_policy(tool: BaseTool, settings: Settings) -> BaseTool:
                 last = "TimeoutError"
                 if attempt + 1 == attempts:
                     break
+                # ההשהיה מההגדרות. אפס לא ישן, כדי שבדיקות יישארו מיידיות
+                if settings.tool_retry_delay_seconds > 0:
+                    await asyncio.sleep(settings.tool_retry_delay_seconds)
                 continue
             except Exception as exc:
                 return _failure(tool.name, type(exc).__name__)

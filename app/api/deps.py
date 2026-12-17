@@ -62,11 +62,26 @@ def client_key(request: Request) -> str:
     return request.client.host or "local"
 
 
-def bucket_key(request: Request, profile_id: str | None) -> str:
-    """One bucket per user when the caller sent an id. Otherwise the address."""
-    if profile_id:
-        return "user:" + profile_id
-    return client_key(request)
+def rate_limit_key(settings: Settings, address: str) -> str:
+    """One bucket for the authenticated profile. Without a key, the address is the bucket."""
+    # מזהה שהלקוח שולח בגוף לא פותח דלי חדש. בלי זה כל בקשה עוקפת את התקרה
+    if settings.api_key is not None:
+        return "principal:" + settings.profile_id
+    host = address.strip() or "local"
+    return "ip:" + host
+
+
+def bucket_key(request: Request, settings: Settings) -> str:
+    """The HTTP bucket. The client address is taken from the connection, not the body."""
+    return rate_limit_key(settings, client_key(request))
+
+
+def enforce_api_key(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_settings_dep)],
+) -> None:
+    """Router dependency so a new private route cannot forget the key."""
+    require_api_key(request, settings)
 
 
 def require_api_key(request: Request, settings: Settings) -> None:
@@ -112,7 +127,7 @@ async def chat_gate(
     # 429 ו-409 חייבים לצאת מכאן. בתוך הזרם כבר אי אפשר לשנות את הסטטוס
     require_api_key(request, settings)
     profile_id = request_profile(request, settings, body.user_id)
-    if not limiter.allow(bucket_key(request, profile_id)):
+    if not limiter.allow(bucket_key(request, settings)):
         raise RateLimitError()
     paused_id = body.thread_id or ""
     spoken = await service.spoken_resume(paused_id, body.message) if paused_id else None
@@ -147,8 +162,7 @@ async def resume_gate(
 ) -> ResumeStart:
     """Rate-limit and check the waiting card before the stream."""
     require_api_key(request, settings)
-    profile_id = request_profile(request, settings, body.user_id)
-    if not limiter.allow(bucket_key(request, profile_id)):
+    if not limiter.allow(bucket_key(request, settings)):
         raise RateLimitError()
     decision = body.decision.model_dump(exclude_none=True)
     await service.prepare_resume(thread_id, decision)

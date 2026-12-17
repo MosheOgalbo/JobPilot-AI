@@ -1,5 +1,8 @@
 import { NextRequest } from "next/server";
 
+const CHAT_CAP = 64 * 1024;
+const DOCUMENT_CAP = 8 * 1024 * 1024;
+
 const HOP_BY_HOP = new Set([
   "host",
   "connection",
@@ -16,7 +19,19 @@ export async function proxyTo(request: NextRequest, pathname: string): Promise<R
   });
   const init: RequestInit = { method: request.method, headers, cache: "no-store" };
   if (request.method !== "GET" && request.method !== "HEAD") {
-    init.body = await request.arrayBuffer();
+    const body = await request.arrayBuffer();
+    const cap = pathname === "/api/profile/documents" ? DOCUMENT_CAP : CHAT_CAP;
+    if (body.byteLength > cap) {
+      const english = (request.headers.get("accept-language") || "").toLowerCase().startsWith("en");
+      return new Response(
+        JSON.stringify({
+          code: "request_too_large",
+          message: english ? "The request is too large." : "הבקשה גדולה מדי.",
+        }),
+        { status: 413, headers: { "content-type": "application/json" } },
+      );
+    }
+    init.body = body;
   }
   const upstream = await fetch(`${base}${pathname}${request.nextUrl.search}`, init);
   const responseHeaders = new Headers();

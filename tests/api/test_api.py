@@ -119,10 +119,6 @@ def test_chat_interrupts_then_resume_writes_once() -> None:
         assert interrupt["type"] == "select_job"
         assert interrupt["run_id"]
         thread_id = interrupt["thread_id"]
-        blocked = client.post("/api/chat", json={"message": "another", "thread_id": thread_id, "lang": "en"})
-        assert blocked.status_code == 409
-        assert blocked.json()["code"] == "approval_pending"
-        assert "event-stream" not in blocked.headers.get("content-type", "")
         selected = client.post(
             f"/api/threads/{thread_id}/resume",
             json={"decision": {"type": "select", "job_id": "1001"}},
@@ -133,6 +129,11 @@ def test_chat_interrupts_then_resume_writes_once() -> None:
         assert writers["gmail_create_draft"].calls == []
         state = client.get(f"/api/threads/{thread_id}")
         assert state.json()["status"] == "approval_required"
+        # כרטיס אישור לא נענה במשפט חופשי. «another» על כרטיס בחירה כן מתחיל חיפוש מחדש
+        blocked = client.post("/api/chat", json={"message": "what now", "thread_id": thread_id, "lang": "en"})
+        assert blocked.status_code == 409
+        assert blocked.json()["code"] == "approval_pending"
+        assert "event-stream" not in blocked.headers.get("content-type", "")
         finished = client.post(f"/api/threads/{thread_id}/resume", json={"decision": {"type": "approve"}})
         done_frames = parse_sse(finished.text)
         done_names = [name for name, _data in done_frames]
@@ -223,8 +224,8 @@ def test_each_user_has_a_separate_usage_total() -> None:
     assert usage_c.json()["cost_usd"] == 0.0
 
 
-def test_rate_limit_is_counted_per_user() -> None:
-    """One user's second call can be limited while another user still has a token."""
+def test_rate_limit_ignores_a_client_supplied_user_id() -> None:
+    """A new user_id does not mint a new bucket. The connection address is the key."""
     client, _writers, _wiped = _client(rate=1)
     with client:
         own = client.post("/api/chat", json={"message": "Find a backend job", "user_id": "user-a"})
@@ -233,7 +234,7 @@ def test_rate_limit_is_counted_per_user() -> None:
     assert own.status_code == 200
     assert blocked.status_code == 429
     assert blocked.json()["code"] == "rate_limited"
-    assert other.status_code == 200
+    assert other.status_code == 429
 
 
 def test_rate_limit_uses_the_bucket() -> None:
@@ -301,6 +302,7 @@ def test_oversized_body_is_rejected() -> None:
     assert response.status_code == 413
     assert response.json()["code"] == "request_too_large"
     assert "too large" in response.json()["message"].lower()
+    assert response.headers["x-content-type-options"] == "nosniff"
 
 
 def test_api_key_locks_private_routes_and_ignores_the_client_user() -> None:
@@ -381,6 +383,97 @@ def test_home_page_is_hebrew_rtl() -> None:
     assert "Heebo" in page.text
     assert "aria-live" in page.text
     assert script.status_code == 200
+
+
+def test_chunked_body_over_the_cap_is_rejected() -> None:
+    """A body without Content-Length is still capped. The route never sees the overflow."""
+    import asyncio
+
+    client, _writers, _wiped = _client()
+    sent: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        step = int(getattr(receive, "step", 0))
+        receive.step = step + 1  # type: ignore[attr-defined]
+        if step == 0:
+            return {"type": "http.request", "body": b"x" * 40_000, "more_body": True}
+        if step == 1:
+            return {"type": "http.request", "body": b"y" * 30_000, "more_body": False}
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/chat",
+        "raw_path": b"/api/chat",
+        "query_string": b"",
+        "headers": [(b"content-type", b"application/json"), (b"accept-language", b"en")],
+        "client": ("127.0.0.1", 1234),
+        "server": ("127.0.0.1", 8000),
+    }
+    asyncio.run(client.app(scope, receive, send))
+    assert sent[0]["status"] == 413
+    assert b"request_too_large" in sent[1]["body"]
+
+
+def test_unhandled_error_keeps_security_and_cors_headers() -> None:
+    """A 500 still carries the security headers and CORS, and hides the exception text."""
+    client, _writers, _wiped = _client()
+
+    @client.app.get("/boom-for-test")
+    def boom() -> None:
+        raise RuntimeError("secret detail from the test")
+
+    with client:
+        response = client.get("/boom-for-test", headers={"origin": "http://127.0.0.1:3000"})
+    assert response.status_code == 500
+    assert response.json()["code"] == "internal"
+    assert "secret detail" not in response.text
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert "content-security-policy" in response.headers
+    assert response.headers["access-control-allow-origin"] == "http://127.0.0.1:3000"
+
+
+def test_every_private_route_rejects_a_missing_key() -> None:
+    """Auth is on the router. A route under /api that is not public returns 401 without the key."""
+    key = "api-test-key-not-a-secret-value"
+    client, _writers, _wiped = _client(api_key=key)
+    public = {"/health", "/ready", "/api/access", "/api/messages/{lang}", "/"}
+    with client:
+        for route in client.app.routes:
+            path = getattr(route, "path", "")
+            methods = getattr(route, "methods", None) or set()
+            if not path.startswith("/api") or path in public:
+                continue
+            for method in methods:
+                if method in {"HEAD", "OPTIONS"}:
+                    continue
+                url = path.replace("{thread_id}", "t1").replace("{lang}", "he")
+                kwargs: dict[str, Any] = {}
+                if "documents" in path:
+                    kwargs["files"] = {"file": ("note.md", b"hello", "text/markdown")}
+                elif method == "POST" and "resume" in path:
+                    kwargs["json"] = {"decision": {"type": "cancel"}}
+                elif method == "POST":
+                    kwargs["json"] = {"message": "hello"}
+                response = client.request(method, url, **kwargs)
+                assert response.status_code == 401, (method, path, response.status_code)
+
+
+def test_buckets_stay_bounded() -> None:
+    """Random keys cannot grow the limiter without a ceiling."""
+    from app.api.rate_limit import TokenBucketLimiter
+
+    limiter = TokenBucketLimiter(20, max_buckets=3)
+    for index in range(10):
+        assert limiter.allow(f"ip:{index}") is True
+    assert limiter.bucket_count() <= 3
 
 
 def test_delete_documents_removes_profile_chunks(tmp_path: Path) -> None:

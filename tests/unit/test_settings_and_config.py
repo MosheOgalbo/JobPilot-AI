@@ -17,7 +17,7 @@ from app.config_check import (
     validate_settings_at_startup,
 )
 from app.errors import ConfigurationError, JobPilotError
-from app.settings import Settings
+from app.settings import LOCAL_ONLY_DB_PASSWORD, Settings
 
 _ROOT = Path(__file__).resolve().parents[2]
 _LONG_SECRET = "a" * 43
@@ -208,6 +208,26 @@ def test_settings_string_hides_secrets() -> None:
     rendered = str(_settings(approval_secret=SecretStr(secret), openai_api_key=SecretStr(key)))
     assert secret not in rendered
     assert key not in rendered
+
+
+def test_prod_rejects_stand_in_data_sources() -> None:
+    """A paid model in prod still refuses hash embeddings, fixtures, and the published DB password."""
+    problems = validate_settings_at_startup(
+        _settings(
+            app_env="prod",
+            api_key=SecretStr("k" * 32),
+            approval_secret=SecretStr("x" * 32),
+            model_name="openai:gpt-6.1-terra",
+            openai_api_key=SecretStr("sk-test-value-not-real"),
+            embedding_model="offline:demo",
+            jobs_source="fixtures",
+            gmail_mode="local_file",
+        )
+    )
+    errors = {item.variable for item in problems if item.severity == "error"}
+    assert {"EMBEDDING_MODEL", "JOBS_SOURCE", "POSTGRES_PASSWORD"} <= errors
+    assert any(item.variable == "GMAIL_MODE" and item.severity == "warning" for item in problems)
+    assert LOCAL_ONLY_DB_PASSWORD not in format_problem_table(problems)
 
 
 def test_fallback_missing_key_is_a_warning() -> None:

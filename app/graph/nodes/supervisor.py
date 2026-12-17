@@ -163,7 +163,7 @@ def _understood(value: Intent) -> str:
     reading = value.reading.strip()
     if reading:
         return reading[:400]
-    parts = [value.intent]
+    parts: list[str] = [value.intent]
     for label in ("role", "location", "skill", "company"):
         item = str(getattr(value, label) or "").strip()
         if item:

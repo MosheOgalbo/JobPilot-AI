@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
@@ -25,6 +26,8 @@ from app.i18n.catalog import Lang, error_text
 from app.mcp.client import open_mcp
 from app.service import JobPilotService, build_runtime_graph, database_reachable, probe_ready
 from app.settings import Settings, get_settings
+
+logger = logging.getLogger("jobpilot.api")
 
 # 64KiB מכסה הודעת צ'אט. מסמך מצורף מקבל תקרה נפרדת
 _MAX_BODY = 64 * 1024
@@ -87,7 +90,7 @@ def create_app(
 
     app = FastAPI(title="JobPilot", version="1.0", lifespan=lifespan)
     register_error_handlers(app)
-    app.add_middleware(_Guard, settings_lookup=lambda: getattr(app.state, "settings", None))
+    app.add_middleware(_Guard)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(active.cors_origins),
@@ -101,33 +104,90 @@ def create_app(
 
 
 class _Guard:
-    """Reject an oversized body and add security headers without buffering a stream."""
+    """Reject an oversized body, counted from the stream, and add security headers."""
 
-    def __init__(self, app: Any, settings_lookup: Callable[[], Settings | None]) -> None:
+    def __init__(self, app: Any) -> None:
         self.app = app
-        self._settings = settings_lookup
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope["type"] == "http":
-            headers = {name.lower(): value for name, value in scope.get("headers") or []}
-            raw_length = headers.get(b"content-length")
-            if raw_length and _too_large(raw_length, str(scope.get("path") or "")):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = str(scope.get("path") or "")
+        method = str(scope.get("method") or "GET").upper()
+        headers = {name.lower(): value for name, value in scope.get("headers") or []}
+        raw_length = headers.get(b"content-length")
+        # Content-Length חוסך קריאה. בלי הכותרת, או כשהמספר קטן מהגוף, סופרים בתים
+        if raw_length and _too_large(raw_length, path):
+            await _reject_large(scope, send)
+            return
+        incoming = receive
+        if method in {"POST", "PUT", "PATCH", "DELETE"}:
+            body, too_large = await _read_limited(receive, _cap(path))
+            if too_large:
                 await _reject_large(scope, send)
                 return
+            incoming = _replay(receive, body)
+        started = False
 
         async def send_with(message: dict[str, Any]) -> None:
+            nonlocal started
             if message["type"] == "http.response.start":
+                started = True
                 merged = list(message.get("headers") or [])
                 merged.extend(_SECURITY)
                 message = {**message, "headers": merged}
             await send(message)
 
-        await self.app(scope, receive, send_with)
+        try:
+            await self.app(scope, incoming, send_with)
+        except Exception as exc:
+            # תשובה שכבר התחילה לא מוחלפת. אחרת 500 יוצא בלי הכותרות שלנו
+            if started:
+                raise
+            logger.error("unhandled %s", type(exc).__name__)
+            await _reject_internal(scope, send)
+
+
+def _cap(path: str) -> int:
+    """Document uploads are larger than a chat message."""
+    return _MAX_DOCUMENT if path == _DOCUMENT_PATH else _MAX_BODY
+
+
+async def _read_limited(receive: Any, cap: int) -> tuple[bytes, bool]:
+    """Read the request body up to ``cap``. The second value is true when it overflowed."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        message = await receive()
+        if message["type"] != "http.request":
+            return b"".join(chunks), False
+        piece = message.get("body") or b""
+        total += len(piece)
+        if total > cap:
+            return b"", True
+        chunks.append(piece)
+        if not message.get("more_body", False):
+            return b"".join(chunks), False
+
+
+def _replay(receive: Any, body: bytes) -> Any:
+    """Give the app one body message, then any later disconnect."""
+    sent = False
+
+    async def inner() -> dict[str, Any]:
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return await receive()
+
+    return inner
 
 
 def _too_large(raw_length: bytes, path: str) -> bool:
     """True when Content-Length is over the cap for this path. A bad number is not oversized."""
-    cap = _MAX_DOCUMENT if path == _DOCUMENT_PATH else _MAX_BODY
+    cap = _cap(path)
     try:
         return int(raw_length) > cap
     except ValueError:
@@ -143,6 +203,24 @@ async def _reject_large(scope: dict[str, Any], send: Any) -> None:
         {
             "type": "http.response.start",
             "status": 413,
+            "headers": [
+                (b"content-type", b"application/json"),
+                *_SECURITY,
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
+
+
+async def _reject_internal(scope: dict[str, Any], send: Any) -> None:
+    """500 with the same headers as a normal response. The exception text stays out."""
+    lang: Lang = "en" if _wants_english(scope) else "he"
+    payload = error_body("internal", error_text("internal", lang))
+    body = json.dumps(payload).encode()
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 500,
             "headers": [
                 (b"content-type", b"application/json"),
                 *_SECURITY,

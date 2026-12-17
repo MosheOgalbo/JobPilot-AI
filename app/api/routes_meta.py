@@ -9,12 +9,19 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
-from app.api.deps import error_lang, get_service, get_settings_dep, request_profile, require_api_key
+from app.api.deps import (
+    enforce_api_key,
+    error_lang,
+    get_service,
+    get_settings_dep,
+    request_profile,
+)
 from app.i18n.catalog import Lang, error_text, messages
 from app.service import JobPilotService
 from app.settings import Settings
 
 router = APIRouter()
+private = APIRouter(dependencies=[Depends(enforce_api_key)])
 _STATIC = Path(__file__).resolve().parent / "static"
 
 
@@ -47,71 +54,53 @@ def access(settings: Annotated[Settings, Depends(get_settings_dep)]) -> dict[str
     return {"required": settings.api_key is not None}
 
 
-@router.get("/api/threads/{thread_id}")
+@private.get("/api/threads/{thread_id}")
 async def thread_state(
     thread_id: str,
-    request: Request,
     service: Annotated[JobPilotService, Depends(get_service)],
-    settings: Annotated[Settings, Depends(get_settings_dep)],
 ) -> dict[str, object]:
     """Pending card or the last answer. No model call."""
-    require_api_key(request, settings)
     return await service.state(thread_id)
 
 
-@router.get("/api/memory")
+@private.get("/api/memory")
 def memory(
     request: Request,
     service: Annotated[JobPilotService, Depends(get_service)],
     settings: Annotated[Settings, Depends(get_settings_dep)],
 ) -> dict[str, object]:
     """Long-term facts for the caller. This does not call a model."""
-    require_api_key(request, settings)
     return service.memory_view(request_profile(request, settings))
 
 
-@router.get("/api/usage")
+@private.get("/api/usage")
 def usage(
     request: Request,
     service: Annotated[JobPilotService, Depends(get_service)],
     settings: Annotated[Settings, Depends(get_settings_dep)],
 ) -> dict[str, object]:
     """Cost and run count for the caller. This does not call a model."""
-    require_api_key(request, settings)
     return service.usage_view(request_profile(request, settings))
 
 
-@router.get("/api/audit")
-def audit(
-    request: Request,
-    service: Annotated[JobPilotService, Depends(get_service)],
-    settings: Annotated[Settings, Depends(get_settings_dep)],
-) -> dict[str, object]:
+@private.get("/api/audit")
+def audit(service: Annotated[JobPilotService, Depends(get_service)]) -> dict[str, object]:
     """Recent write outcomes. Row details stay in the database."""
-    require_api_key(request, settings)
     return {"rows": service.audit()}
 
 
-@router.delete("/api/profile/data")
-def delete_profile(
-    request: Request,
-    service: Annotated[JobPilotService, Depends(get_service)],
-    settings: Annotated[Settings, Depends(get_settings_dep)],
-) -> dict[str, int]:
+@private.delete("/api/profile/data")
+def delete_profile(service: Annotated[JobPilotService, Depends(get_service)]) -> dict[str, int]:
     """Wipe the evidence bank, the tracker, and stored memory. Job postings stay."""
-    require_api_key(request, settings)
     return service.wipe()
 
 
-@router.post("/api/profile/documents")
+@private.post("/api/profile/documents")
 async def upload_document(
-    request: Request,
     file: UploadFile,
     service: Annotated[JobPilotService, Depends(get_service)],
-    settings: Annotated[Settings, Depends(get_settings_dep)],
 ) -> dict[str, object]:
     """Store one client text file and reindex it. The file is data, not a command."""
-    require_api_key(request, settings)
     raw = await file.read()
     # האינדוקס קורא ל-asyncio.run, ולכן הוא רץ מחוץ ללולאה של הבקשה
     return await asyncio.to_thread(service.store_document, file.filename or "client.md", raw)
@@ -128,3 +117,6 @@ def catalog(lang: Lang, settings: Annotated[Settings, Depends(get_settings_dep)]
 def index() -> FileResponse:
     """The chat page."""
     return FileResponse(_STATIC / "index.html")
+
+
+router.include_router(private)

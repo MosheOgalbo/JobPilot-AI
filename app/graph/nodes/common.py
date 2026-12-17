@@ -122,8 +122,8 @@ def ask(
 
 
 def model_messages(state: JobPilotState, prompt_name: str, user_text: str) -> list[dict[str, str]]:
-    """The system prompt plus one user text. The text is recorded for the injection check."""
-    # הטקסט נשמר לבדיקת הזרקה. הוא לא נכתב ללוג, והרשימה חסומה כדי שלא תצבור PII
+    """The system prompt plus one user text. Tests read the text from ``deps.seen``."""
+    # הרשימה היא לצפייה בבדיקות. היא לא גלאי הזרקה, לא נכתבת ללוג, וחסומה כדי שלא תצבור PII
     seen = deps().seen
     seen.append(user_text)
     if len(seen) > 32:

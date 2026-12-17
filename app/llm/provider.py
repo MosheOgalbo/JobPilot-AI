@@ -16,7 +16,6 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Literal, TypeVar, cast
 
 from langchain.agents.middleware import AgentMiddleware, ModelFallbackMiddleware, ModelRetryMiddleware
-from langchain.agents.middleware.model_fallback import _sanitize_request_for_fallback
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.runnables import Runnable, RunnableConfig
 from langgraph.errors import GraphBubbleUp
@@ -249,9 +248,8 @@ class SelectiveFallbackMiddleware(ModelFallbackMiddleware):
                 raise
             last: Exception = exc
         for fallback_model in self.models:
-            fallback_request = _sanitize_request_for_fallback(request, fallback_model)
             try:
-                return await handler(fallback_request.override(model=fallback_model))
+                return await handler(_prepare_fallback_request(request, fallback_model))
             except GraphBubbleUp:
                 raise
             except Exception as exc:
@@ -424,6 +422,16 @@ def call_structured(
     return cast(SchemaT, _controlled_fallback(schema))
 
 
+def _prepare_fallback_request(request: Any, fallback_model: BaseChatModel) -> Any:
+    """Switch the attempt to the fallback model.
+
+    This app does not send provider cache markers, so the request is not rewritten
+    beyond the model. That avoids the private sanitizer inside LangChain.
+    """
+    # רק המודל מתחלף. אין כאן סימני cache של ספק אחד שעלולים לשבור ספק אחר
+    return request.override(model=fallback_model)
+
+
 def _fallback_loop(models: list[BaseChatModel], request: Any, handler: Callable[[Any], Any]) -> Any:
     """Try the current model, then ``models``, skipping ahead only on transient errors."""
     try:
@@ -436,9 +444,8 @@ def _fallback_loop(models: list[BaseChatModel], request: Any, handler: Callable[
             raise
         last: Exception = exc
     for fallback_model in models:
-        fallback_request = _sanitize_request_for_fallback(request, fallback_model)
         try:
-            return handler(fallback_request.override(model=fallback_model))
+            return handler(_prepare_fallback_request(request, fallback_model))
         except GraphBubbleUp:
             raise
         except Exception as exc:
