@@ -19,9 +19,16 @@ class JobPilotState(TypedDict, total=False):
     intent: dict[str, Any] | None
     # role, location, או skill כשחסר פרט לפני מסלול. ריק אומר שאפשר להמשיך
     clarify_topic: str
-    # עד שני מסלולים בתור הזה. plan_step הוא כמה מהם כבר הסתיימו
+    # עד שלושה מסלולים בתור הזה. plan_step הוא כמה מהם כבר הסתיימו
     plan: list[str]
     plan_step: int
+    # משפט אחד: מה הבינו מהמשתמש בתור הזה
+    understanding: str
+    # כמה פעמים הבודק כבר החזיר את התשובה. התור הבא מתאפס
+    review_round: int
+    review_note: str
+    review_send_back: bool
+    review_pending: list[str]
     # תשובות מאומתות לפי סדר המסלולים. הרשימה מוחלפת, לא מתווספת ברדוסר
     flow_notes: list[str]
     # ביטול או מקור ריק עוצרים את המסלול הבא באותו תור

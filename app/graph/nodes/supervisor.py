@@ -107,6 +107,16 @@ def supervisor_request(state: JobPilotState) -> str:
     previous = state.get("intent")
     if isinstance(previous, dict) and previous.get("intent"):
         lines.append(f"previous_intent={previous.get('intent')}")
+    # גם משפט שכבר אומר משימה צריך את התור הקודם, כדי ש«גם» לא יאבד את ההקשר
+    joined = "\n".join(lines)
+    if "earlier_questions=" not in joined:
+        earlier = earlier_user_lines(messages)
+        if earlier:
+            lines.append("earlier_questions=" + " | ".join(earlier[-2:]))
+    if "last_reply=" not in joined:
+        reply = last_assistant_line(messages)
+        if reply:
+            lines.append("last_reply=" + clip_for_reply(reply, 400))
     return "\n".join(lines)
 
 
@@ -133,14 +143,34 @@ def supervisor(state: JobPilotState, config: RunnableConfig) -> dict[str, Any]:
         **stamp,
         **update,
         "intent": value.model_dump(),
+        "understanding": _understood(value),
         "clarify_topic": topic,
         "plan": plan,
         "plan_step": 0,
         "flow_notes": [],
         "chain_stop": False,
         "answer": "",
+        "review_round": 0,
+        "review_note": "",
+        "review_send_back": False,
+        "review_pending": [],
         "completed": ["supervisor"],
     }
+
+
+def _understood(value: Intent) -> str:
+    """The model's sentence, or the intent fields when that sentence is empty."""
+    reading = value.reading.strip()
+    if reading:
+        return reading[:400]
+    parts = [value.intent]
+    for label in ("role", "location", "skill", "company"):
+        item = str(getattr(value, label) or "").strip()
+        if item:
+            parts.append(f"{label}={item}")
+    if value.follow_up:
+        parts.append(str(value.follow_up))
+    return " ".join(parts)
 
 
 def _from_saved_file(value: Intent, text: str, messages: list[object]) -> Intent:

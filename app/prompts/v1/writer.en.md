@@ -40,8 +40,11 @@ Prefer fewer sentences over a stronger claim.
 Do not upgrade a partial fact into a full one.
 
 ## 11. Output
-ApplicationDraft with job_id, subject, body, language, and claims.
+ApplicationDraft with job_id, subject, body, language, claims, and sentences.
 Each claim has a sentence and evidence_ids.
+Each sentence has text, kind fact or framing, and evidence_ids.
+A fact has evidence_ids. Framing has none.
+The code rebuilds the body from sentences. A fact that is only in body is dropped.
 
 ## 12. Validation
 The body stays within 180 words.

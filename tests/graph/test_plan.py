@@ -2,11 +2,76 @@
 
 from __future__ import annotations
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from app.graph.nodes.supervisor import supervisor_request
-from tests.graph.support import critic, deps_for, draft, fit, intent, run
+from tests.graph.support import answer_review, critic, deps_for, draft, fit, intent, run
 from tests.graph.test_apply_flow import _card
+from tests.scripted_model import tool_call_message
+
+
+def test_a_named_follow_up_still_sees_the_previous_turn() -> None:
+    """'Also links' keeps the earlier question and the last reply as data."""
+    text = supervisor_request(
+        {
+            "messages": [
+                HumanMessage("חפש משרות פייתון"),
+                AIMessage("הנה שלוש משרות"),
+                HumanMessage("גם קישורים"),
+            ]
+        }
+    )
+    assert text.startswith("גם קישורים")
+    assert "earlier_questions=" in text
+    assert "חפש משרות פייתון" in text
+    assert "last_reply=" in text
+    assert "הנה שלוש משרות" in text
+
+
+def test_a_weak_reply_is_sent_back_once() -> None:
+    """The checker rejects a vague chat line. The repair replaces it, and a second pass stops."""
+    ports, _writers = deps_for(
+        intent("chat", reading="The user asked what this assistant can do."),
+        tool_call_message("ChatReply", text="ok"),
+        answer_review(ok=False, note="Name the tasks."),
+        tool_call_message("ReworkReply", text="I can look for a job, check skill gaps, find links, or draft a note."),
+        answer_review(ok=True),
+        answer_review_enabled=True,
+    )
+    done = run(ports, "what can you do")[0]
+    assert done["answer"] == "I can look for a job, check skill gaps, find links, or draft a note."
+    assert done["understanding"] == "The user asked what this assistant can do."
+    assert done["review_round"] == 1
+
+
+def test_a_second_failure_stops_instead_of_looping() -> None:
+    """One repair is the limit. A second rejection keeps that repair and ends the turn."""
+    ports, _writers = deps_for(
+        intent("chat", reading="The user asked what this assistant can do."),
+        tool_call_message("ChatReply", text="ok"),
+        answer_review(ok=False, note="Name the tasks."),
+        tool_call_message("ReworkReply", text="I can look for a job."),
+        answer_review(ok=False, note="Still thin."),
+        answer_review_enabled=True,
+    )
+    done = run(ports, "what can you do")[0]
+    assert done["answer"] == "I can look for a job."
+    assert done["review_send_back"] is False
+
+
+def test_a_missing_flow_runs_after_the_check() -> None:
+    """Links alone do not finish a request that also needs the skill gap."""
+    ports, _writers = deps_for(
+        intent("links", reading="The user wants links and the skill gap."),
+        answer_review(ok=False, missing=["skills"], note="The skill gap was not answered."),
+        tool_call_message("SkillGapPlan", est_hours=2, gaps=[]),
+        answer_review(ok=True),
+        answer_review_enabled=True,
+    )
+    done = run(ports, "Find links and close the skill gap")[0]
+    assert "Search did not return links" in done["answer"]
+    assert "evidence bank already covers" in done["answer"]
+    assert done["plan"] == ["links", "skills"]
 
 
 def test_context_lines_are_data_for_the_supervisor() -> None:

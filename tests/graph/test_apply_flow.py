@@ -420,3 +420,76 @@ def test_a_claim_without_retrieved_evidence_leaves_the_body() -> None:
     assert "I built Python services." not in stored["body"]
     assert "I would like the role." in stored["body"]
     assert "unsupported sentence removed" in _unsupported_claims(stored, set())
+
+
+def test_a_letter_that_is_only_an_unsupported_fact_stays_empty() -> None:
+    """Removing the only fact does not put the original letter back."""
+    from app.graph.subgraphs.apply_flow import _draft_with_known_ids
+    from app.schemas.application_draft import ApplicationDraft
+
+    draft_in = ApplicationDraft(
+        job_id="1001",
+        subject="Backend",
+        body="I built Python services.",
+        claims=[{"sentence": "I built Python services.", "evidence_ids": ["missing-id"]}],
+        language="en",
+    )
+    stored = _draft_with_known_ids(draft_in, set(), "1001")
+    assert stored["body"] == ""
+    assert stored["claims"] == []
+
+
+def test_a_longer_fact_keeps_only_the_cited_sentence() -> None:
+    """Years added after a supported claim do not stay in the letter."""
+    from app.graph.subgraphs.apply_flow import _draft_with_known_ids
+    from app.schemas.application_draft import ApplicationDraft
+
+    draft_in = ApplicationDraft(
+        job_id="1001",
+        subject="Backend",
+        body="I built Python services for 5 years. I would like the role.",
+        claims=[{"sentence": "I built Python services.", "evidence_ids": ["ev-1"]}],
+        language="en",
+    )
+    stored = _draft_with_known_ids(draft_in, {"ev-1"}, "1001")
+    assert stored["body"] == "I built Python services. I would like the role."
+    assert "5 years" not in stored["body"]
+    assert stored["claims"][0]["evidence_ids"] == ["ev-1"]
+
+
+def test_labeled_sentences_ignore_a_fact_that_is_only_in_the_body() -> None:
+    """The letter is the labeled lines. A fact hidden in body is not copied."""
+    from app.graph.subgraphs.apply_flow import _draft_with_known_ids
+    from app.schemas.application_draft import ApplicationDraft
+
+    draft_in = ApplicationDraft(
+        job_id="1001",
+        subject="Backend",
+        body="I led a team of 12 at a company that was never retrieved.",
+        claims=[],
+        sentences=[
+            {"text": "I built Python services.", "kind": "fact", "evidence_ids": ["ev-1"]},
+            {"text": "I would like the role.", "kind": "framing"},
+        ],
+        language="en",
+    )
+    stored = _draft_with_known_ids(draft_in, {"ev-1"}, "1001")
+    assert stored["body"] == "I built Python services. I would like the role."
+    assert "team of 12" not in stored["body"]
+    assert stored["claims"] == [{"sentence": "I built Python services.", "evidence_ids": ["ev-1"]}]
+
+
+def test_fit_slots_leave_calls_for_the_draft() -> None:
+    """Scoring stops early so the writer and the critic still have calls left."""
+    from app.graph.nodes.common import bind_deps
+    from app.graph.subgraphs.apply_flow import _fit_slots
+
+    ports, _writers = deps_for(max_model_calls=8, draft_call_reserve=6)
+    ports.cost_per_call = 0
+    bind_deps(ports)
+    slots, blocked = _fit_slots({"model_calls": 1, "cost_usd": 0}, 3)
+    assert blocked is False
+    assert slots == 1
+    none, stopped = _fit_slots({"model_calls": 8, "cost_usd": 0}, 3)
+    assert stopped is True
+    assert none == 0

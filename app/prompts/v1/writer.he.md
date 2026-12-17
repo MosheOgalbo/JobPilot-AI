@@ -40,8 +40,11 @@
 אל תשדרג עובדה חלקית לעובדה מלאה.
 
 ## 11. Output
-ApplicationDraft עם job_id, subject, body, language, ו-claims.
+ApplicationDraft עם job_id, subject, body, language, claims, ו-sentences.
 לכל טענה יש משפט ו-evidence_ids.
+לכל משפט יש text, kind שהוא fact או framing, ו-evidence_ids.
+ל-fact יש evidence_ids. ל-framing אין.
+הקוד בונה את הגוף מהמשפטים. עובדה שמופיעה רק ב-body נזרקת.
 
 ## 12. Validation
 הגוף נשאר עד 180 מילים.

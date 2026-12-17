@@ -9,6 +9,7 @@ from app.graph.routing import (
     route_after_advance,
     route_after_critic,
     route_after_escalate,
+    route_after_review,
     route_by_intent,
     route_entry,
 )
@@ -94,6 +95,17 @@ def test_a_follow_up_is_a_second_flow_and_a_stop_ends_the_plan() -> None:
     assert route_after_advance({"plan": plan, "plan_step": 1}) == "skills_flow"
     assert route_after_advance({"plan": plan, "plan_step": 2}) == "compose"
     assert route_after_advance({"plan": plan, "plan_step": 1, "chain_stop": True}) == "compose"
+    three = build_plan(Intent(intent="apply", confidence=0.9, agents=["skills", "links", "people"]))
+    assert three == ["apply", "skills", "links"]
+    assert build_plan(Intent(intent="chat", confidence=0.9, agents=["links", "skills"])) == ["links", "skills"]
+    assert route_by_intent({"intent": {"intent": "chat", "confidence": 0.9}, "plan": ["links"]}) == "links_flow"
+
+
+def test_a_failed_check_runs_a_missing_flow_or_rewrites_once() -> None:
+    """A pass ends the turn. A named gap opens that flow. Anything else is one rewrite."""
+    assert route_after_review({"review_send_back": False}) == "respond"
+    assert route_after_review({"review_send_back": True, "review_pending": ["skills"]}) == "skills_flow"
+    assert route_after_review({"review_send_back": True, "review_pending": []}) == "rework"
 
 
 def test_fit_score_ignores_gaps_and_weights_a_required_match() -> None:

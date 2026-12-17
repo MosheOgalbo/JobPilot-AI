@@ -41,6 +41,8 @@ AGENT_MODELS: dict[str, AgentModelSpec] = {
     "writer": {"model": "gpt-6.1-terra", "reasoning_effort": "low"},
     "outreach_writer": {"model": "gpt-6.1-terra", "reasoning_effort": "low"},
     "critic_deep": {"model": "gpt-6.1-terra", "reasoning_effort": "low"},
+    "review": {"model": "gpt-6-luna", "reasoning_effort": "none", "temperature": 0},
+    "rework": {"model": "gpt-6-luna", "reasoning_effort": "none", "temperature": 0.2},
 }
 
 

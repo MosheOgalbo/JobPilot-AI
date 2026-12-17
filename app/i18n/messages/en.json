@@ -32,6 +32,8 @@
   "step.respond": "Writing the reply",
   "step.advance": "Continuing to the next step",
   "step.compose": "Composing the reply",
+  "step.review": "Checking whether the answer fits",
+  "step.rework": "Repairing the reply",
   "ui.api_key": "Access key",
   "ui.title": "JobPilot",
   "ui.subtitle": "Drafts for a job search. Nothing is sent without approval.",

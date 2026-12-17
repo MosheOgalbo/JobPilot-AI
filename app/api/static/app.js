@@ -127,10 +127,27 @@ function addBubble(role, content) {
   const item = document.createElement("li");
   item.className = `bubble ${role}`;
   item.dir = role === "user" ? "auto" : page.dir;
-  item.textContent = content;
+  if (role === "assistant") item.innerHTML = renderRich(content);
+  else item.textContent = content;
   log.append(item);
   item.scrollIntoView({ block: "nearest" });
   return item;
+}
+
+function renderRich(content) {
+  const escaped = String(content)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  const linked = escaped.replace(
+    /(https?:\/\/[^\s<]+)/g,
+    '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>',
+  );
+  const bold = linked.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  return bold
+    .split("\n")
+    .map((line) => (line.startsWith("- ") ? `<div class="md-li">${line.slice(2)}</div>` : line))
+    .join("<br>");
 }
 
 function addStep(label) {

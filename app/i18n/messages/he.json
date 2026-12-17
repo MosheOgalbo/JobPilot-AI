@@ -31,6 +31,8 @@
   "step.respond": "כותב את התשובה",
   "step.advance": "ממשיך לשלב הבא",
   "step.compose": "מרכיב את התשובה",
+  "step.review": "בודק אם התשובה עונה",
+  "step.rework": "מתקן את התשובה",
   "ui.api_key": "מפתח גישה",
   "ui.title": "JobPilot",
   "ui.subtitle": "טיוטות לחיפוש עבודה. שום דבר לא נשלח בלי אישור.",

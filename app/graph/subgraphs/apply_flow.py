@@ -209,6 +209,14 @@ def fit_analyst(state: JobPilotState) -> dict[str, Any]:
     if not pending:
         return {"job_fits": [], "completed": ["fit_analyst"]}
     model = deps().model_for("fit_analyst")
+    slots, blocked = _fit_slots(running, len(pending))
+    # התקרה עצמה נגמרה. השמירה לטיוטה לא נחשבת עצירה
+    if blocked:
+        _value, update = ask(running, "fit_analyst", JobFit, "fit_analyst", "")
+        return {**update, "job_fits": [], "completed": ["fit_analyst"]}
+    if slots <= 0:
+        return {"job_fits": [], "completed": ["fit_analyst"]}
+    pending = pending[:slots]
     # מודל אמיתי רץ במקביל. כפיל בדיקה נשאר לפי סדר הרשימה
     if _parallel_model(model) and len(pending) > 1:
         return _fit_parallel(state, pending)
@@ -327,16 +335,23 @@ def escalate(state: JobPilotState) -> dict[str, Any]:
         return {"answer": t("status.cancelled", language_of(state)), "completed": ["escalate"]}
     if decision.get("type") == "edit" and isinstance(decision.get("draft"), dict):
         try:
-            edited = ApplicationDraft.model_validate(decision["draft"]).model_dump()
+            parsed = ApplicationDraft.model_validate(decision["draft"])
         except ValueError:
             return {"answer": t("status.cancelled", language_of(state)), "completed": ["escalate"]}
+        job = _selected(state)
+        allowed, _prompt = _job_prompt(job, "")
+        checked = _draft_with_known_ids(parsed, allowed, str(job.get("job_id") or parsed.job_id))
+        issues = ["edited by user"]
+        # העריכה לא נחסמת. משפט בלי ראיה יורד והכרטיס מציג אזהרה
+        if checked.get("dropped_sentences"):
+            issues.append("unsupported sentence removed")
         return {
-            "draft": edited,
+            "draft": checked,
             "critic_report": {
                 "passed": False,
                 "user_accepted": True,
-                "issues": ["edited by user"],
-                "unsupported_claims": [],
+                "issues": issues,
+                "unsupported_claims": [str(item) for item in checked.get("dropped_sentences") or []],
             },
             "completed": ["escalate"],
         }
@@ -491,6 +506,7 @@ async def _pair_racing(
     jobs: list[dict[str, Any]], request: str, required: str
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Start both searches, and push each batch as soon as that search returns."""
+
     def load_rag() -> list[dict[str, Any]]:
         return _prefer(_jobs_from_rag(jobs, request), request, required)
 
@@ -699,14 +715,30 @@ def _parallel_model(model: object) -> bool:
     return model is not None and type(model).__name__ not in _SEQUENTIAL_MODELS
 
 
+def _fit_slots(state: JobPilotState, pending_count: int) -> tuple[int, bool]:
+    """How many openings may be scored, and whether the run itself is out of calls."""
+    settings = deps().settings
+    # remaining_calls נעצר במספר המשרות. כאן צריך את מה שנשאר בכל הריצה
+    left = remaining_calls(state, settings, settings.max_model_calls, deps().call_cost(), deps().clock)
+    if left <= 0:
+        return 0, True
+    reserve = max(0, int(settings.draft_call_reserve))
+    return min(pending_count, max(0, left - reserve)), False
+
+
 def _fit_parallel(state: JobPilotState, pending: list[dict[str, Any]]) -> dict[str, Any]:
     """Score several openings at once, then write one counter update."""
     settings = deps().settings
-    room = remaining_calls(state, settings, len(pending), deps().call_cost(), deps().clock)
-    if room <= 0:
+    slots, blocked = _fit_slots(state, len(pending))
+    if blocked:
         reason = limit_reason(state, settings, deps().clock) or "model_calls"
         return {**limit_update(state, reason), "job_fits": [], "completed": ["fit_analyst"]}
-    batch = pending[:room]
+    if slots <= 0:
+        return {"job_fits": [], "completed": ["fit_analyst"]}
+    left = remaining_calls(state, settings, settings.max_model_calls, deps().call_cost(), deps().clock)
+    # חיתוך בגלל השמירה לטיוטה לא עוצר את הריצה. רק תקרת הקריאות עוצרת
+    hard_cut = slots < len(pending) and slots >= left
+    batch = pending[:slots]
     prepared: list[tuple[dict[str, Any], set[str], list[dict[str, str]]]] = []
     for job in batch:
         allowed, user = _job_prompt(job, "")
@@ -735,7 +767,7 @@ def _fit_parallel(state: JobPilotState, pending: list[dict[str, Any]]) -> dict[s
     spent = float(state.get("cost_usd") or 0) + len(prepared) * deps().call_cost()
     update: dict[str, Any] = {"model_calls": calls, "cost_usd": spent}
     projected = cast(JobPilotState, {**state, **update})
-    stop = _parallel_stop(projected, settings, failed=failed, truncated=room < len(pending))
+    stop = _parallel_stop(projected, settings, failed=failed, truncated=hard_cut)
     if stop:
         update.update(limit_update(projected, stop))
     fits.sort(key=_fit_rank, reverse=True)
@@ -876,9 +908,10 @@ def _fit_with_known_ids(fit: JobFit, allowed: set[str], job_id: str) -> dict[str
 
 
 def _draft_with_known_ids(draft: ApplicationDraft, allowed: set[str], job_id: str) -> dict[str, Any]:
-    """Keep only claims whose ids were retrieved. Drop those sentences from the body too."""
+    """Keep only claims whose ids were retrieved. The body is rebuilt from those sentences."""
     claims: list[dict[str, Any]] = []
     dropped: list[str] = []
+    supported: list[str] = []
     for claim in draft.claims:
         ids = experience_citations(claim.evidence_ids, allowed)
         # כתובת אתר לא נשארת בטענה, גם אם המודל הדביק אותה כמזהה
@@ -886,26 +919,127 @@ def _draft_with_known_ids(draft: ApplicationDraft, allowed: set[str], job_id: st
             dropped.append(claim.sentence)
             continue
         claims.append({"sentence": claim.sentence, "evidence_ids": ids})
+        supported.append(claim.sentence)
+    if draft.sentences:
+        body, labeled_claims, labeled_dropped = _body_from_sentences(draft.sentences, allowed)
+        claims = labeled_claims
+        dropped.extend(labeled_dropped)
+    else:
+        body, legacy_dropped = _body_from_legacy(draft.body, supported, dropped)
+        dropped.extend(legacy_dropped)
     return {
         "job_id": draft.job_id or job_id,
         "subject": draft.subject,
-        "body": _body_without(draft.body, dropped),
+        "body": body,
         "language": draft.language,
         "claims": claims,
-        "dropped_sentences": dropped,
+        "dropped_sentences": _unique(dropped),
     }
 
 
-def _body_without(body: str, dropped: list[str]) -> str:
-    """Remove a sentence that lost its evidence. Framing that was never a claim stays."""
-    kept = body
-    for sentence in dropped:
-        cleaned = sentence.strip()
-        if cleaned and cleaned in kept:
-            kept = kept.replace(cleaned, " ")
-    kept = re.sub(r"\s+", " ", kept).strip()
-    # גוף שהמשפט לא הופיע בו נשאר. מחיקה ריקה לא מוחקת את המכתב
-    return kept or body.strip()
+_SENTENCE_SPLIT = re.compile(r"[^.!?]+[.!?]?")
+# ספרה או פועל הישג. «הייתי שמח» בלי זה נשאר מסגור
+_FACT_MARK = re.compile(
+    r"\d|(?:\b(?:built|led|worked|developed|designed|shipped|wrote|managed|years)\b)|(?:עבדתי|בניתי|הובלתי|פיתחתי|ניהלתי|כתבתי|שנות)",
+    re.IGNORECASE,
+)
+
+
+def _body_from_sentences(
+    sentences: list[Any],
+    allowed: set[str],
+) -> tuple[str, list[dict[str, Any]], list[str]]:
+    """Build the letter from labeled lines. The model's free body is not copied."""
+    kept: list[str] = []
+    claims: list[dict[str, Any]] = []
+    dropped: list[str] = []
+    for item in sentences:
+        text = " ".join(str(item.text).split())
+        if item.kind != "fact":
+            # מסגור שמכיל הישג או מספר לא נשאר, גם אם סומן אחרת
+            if _FACT_MARK.search(text):
+                dropped.append(text)
+            else:
+                kept.append(text)
+            continue
+        ids = experience_citations(list(item.evidence_ids), allowed)
+        if not ids:
+            dropped.append(text)
+            continue
+        kept.append(text)
+        claims.append({"sentence": text, "evidence_ids": ids})
+    return " ".join(kept), claims, dropped
+
+
+def _body_from_legacy(body: str, supported: list[str], dropped_claims: list[str]) -> tuple[str, list[str]]:
+    """Drop a fact the claims do not cover. Do not put the original letter back."""
+    kept: list[str] = []
+    extra: list[str] = []
+    for sentence in _split_sentences(body):
+        if any(_same_claim(sentence, item) for item in dropped_claims):
+            extra.append(sentence)
+            continue
+        match = next((item for item in supported if _same_claim(sentence, item)), "")
+        if match:
+            # תוספת עם מספר או הישג לא נכנסת למייל. נשאר רק המשפט שיש לו מזהה
+            if _remainder_is_fact(sentence, match):
+                kept.append(" ".join(match.split()))
+                extra.append(sentence)
+            else:
+                kept.append(sentence)
+            continue
+        if _FACT_MARK.search(sentence):
+            extra.append(sentence)
+            continue
+        kept.append(sentence)
+    return " ".join(kept), extra
+
+
+def _split_sentences(body: str) -> list[str]:
+    """Sentences in order. A letter with no period stays one piece."""
+    parts = [" ".join(part.split()) for part in _SENTENCE_SPLIT.findall(body)]
+    parts = [part for part in parts if part]
+    if parts:
+        return parts
+    cleaned = " ".join(body.split())
+    return [cleaned] if cleaned else []
+
+
+def _plain(text: str) -> str:
+    """Compare claim text without case or a trailing period."""
+    return " ".join(text.split()).casefold().strip().rstrip(".!?")
+
+
+def _same_claim(sentence: str, claim: str) -> bool:
+    """True when the two lines are the same claim, even if one is longer."""
+    left = _plain(sentence)
+    right = _plain(claim)
+    if not left or not right:
+        return False
+    return left == right or right in left or left in right
+
+
+def _remainder_is_fact(sentence: str, claim: str) -> bool:
+    """True when the words after the claim still state a fact."""
+    left = _plain(sentence)
+    right = _plain(claim)
+    if not right or left == right:
+        return False
+    rest = left.replace(right, " ", 1)
+    return _FACT_MARK.search(rest) is not None
+
+
+def _unique(items: list[str]) -> list[str]:
+    """Drop repeats while keeping the first time each sentence was rejected."""
+    seen: set[str] = set()
+    unique: list[str] = []
+    for item in items:
+        cleaned = " ".join(item.split())
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        unique.append(cleaned)
+    return unique
 
 
 def _unsupported_claims(draft: dict[str, Any], allowed: set[str]) -> list[str]:

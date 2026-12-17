@@ -105,6 +105,8 @@ class Settings(BaseSettings):
     model_retry_initial_delay_seconds: float = Field(default=0.5, ge=0, allow_inf_nan=False)
     model_retry_backoff_factor: float = Field(default=2.0, gt=0, allow_inf_nan=False)
     max_model_calls: int = Field(default=12, gt=0)
+    # נשמרות לכותב ולמבקר, כולל שני תיקונים. דירוג המשרות לא אוכל אותן
+    draft_call_reserve: int = Field(default=6, ge=0)
     request_deadline_seconds: float = Field(default=120.0, gt=0, allow_inf_nan=False)
     max_cost_per_run_usd: float = Field(default=0.10, ge=0, allow_inf_nan=False)
 
@@ -114,6 +116,10 @@ class Settings(BaseSettings):
 
     intent_confidence_threshold: float = Field(default=0.7, ge=0, le=1, allow_inf_nan=False)
     max_rewrites: int = Field(default=2, ge=0)
+    # בודק הסגירה רץ על התשובה המוכנה. כיבוי משאיר את החיבור כמו שהוא
+    answer_review_enabled: bool = True
+    # כמה פעמים מותר להחזיר תשובה חלשה. 1 הוא תיקון אחד, ואז עוצרים
+    max_answer_reviews: int = Field(default=1, ge=0)
 
     langsmith_tracing: bool = False
     langsmith_api_key: OptionalSecret = None

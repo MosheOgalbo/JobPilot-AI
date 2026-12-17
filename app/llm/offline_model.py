@@ -92,7 +92,26 @@ def structured_demo(schema: type[BaseModel], text: str) -> dict[str, Any]:
     # השם קובע את הכלל. טקסט המשתמש לבדו, בלי הוראות המערכת
     name = schema.__name__
     if name == "Intent":
-        return _intent(text)
+        data = _intent(text)
+        current, _, _rest = text.partition("\n")
+        # משפט ההבנה בדמו הוא השורה עצמה. מודל חי כותב reading בעצמו
+        data.setdefault("reading", current.strip()[:180])
+        follow = data.get("follow_up")
+        if follow and "agents" not in data:
+            data["agents"] = [data["intent"], follow]
+        return data
+    if name == "AnswerReview":
+        # הדמו לא מחזיר תשובה לתיקון. הבדיקה החיה היא זו שמחליטה
+        return {
+            "understood": True,
+            "answers_request": True,
+            "quality_ok": True,
+            "send_back": False,
+            "missing_agents": [],
+            "note": "",
+        }
+    if name == "ReworkReply":
+        return {"text": "Offline rewrite. Not AI."}
     if name == "JobFit":
         return {"job_id": _job_id(text), "summary": "offline demo, not AI", "requirements": []}
     if name == "ApplicationDraft":

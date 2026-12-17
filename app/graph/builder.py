@@ -16,8 +16,9 @@ from app.graph.nodes.chat import chat_turn
 from app.graph.nodes.common import bind_deps
 from app.graph.nodes.plan import advance, compose
 from app.graph.nodes.preprocess import preprocess_hebrew, route_from_start
+from app.graph.nodes.review import review, rework
 from app.graph.nodes.supervisor import clarify, respond, supervisor
-from app.graph.routing import route_after_advance, route_by_intent
+from app.graph.routing import route_after_advance, route_after_review, route_by_intent
 from app.graph.state import JobPilotState
 from app.graph.subgraphs.apply_flow import build_apply_flow
 from app.graph.subgraphs.links_flow import build_links_flow
@@ -50,7 +51,7 @@ def build_graph(
     deps: GraphDeps,
     checkpointer: Any | None = None,
 ) -> CompiledStateGraph[Any, Any, Any, Any]:
-    """Supervisor, clarify, up to two flows, then a composed reply. The checkpointer enables interrupts."""
+    """Supervisor, clarify, up to three flows, a composed reply, then one quality check."""
     bind_deps(deps)
     graph = StateGraph(JobPilotState)
     graph.add_node("preprocess_hebrew", preprocess_hebrew)
@@ -63,6 +64,8 @@ def build_graph(
     graph.add_node("people_flow", _wrap(build_people_flow(), _PEOPLE_KEYS, blank=()))
     graph.add_node("advance", advance)
     graph.add_node("compose", compose)
+    graph.add_node("review", review)
+    graph.add_node("rework", rework)
     graph.add_node("respond", respond)
     graph.add_conditional_edges(START, route_from_start, ["preprocess_hebrew", "supervisor"])
     graph.add_edge("preprocess_hebrew", "supervisor")
@@ -71,7 +74,7 @@ def build_graph(
         route_by_intent,
         ["clarify", "chat", "apply_flow", "skills_flow", "links_flow", "people_flow", "respond"],
     )
-    graph.add_edge("chat", "respond")
+    graph.add_edge("chat", "review")
     graph.add_edge("clarify", "supervisor")
     for name in ("apply_flow", "skills_flow", "links_flow", "people_flow"):
         graph.add_edge(name, "advance")
@@ -80,7 +83,13 @@ def build_graph(
         route_after_advance,
         ["apply_flow", "skills_flow", "links_flow", "people_flow", "compose"],
     )
-    graph.add_edge("compose", "respond")
+    graph.add_edge("compose", "review")
+    graph.add_conditional_edges(
+        "review",
+        route_after_review,
+        ["respond", "rework", "apply_flow", "skills_flow", "links_flow", "people_flow"],
+    )
+    graph.add_edge("rework", "review")
     graph.add_edge("respond", END)
     return graph.compile(checkpointer=checkpointer or InMemorySaver())
 

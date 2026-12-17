@@ -97,6 +97,14 @@ main {
   border: 1px solid #ddd4c4;
 }
 
+.bubble a {
+  color: inherit;
+}
+
+.md-li {
+  padding-inline-start: 1rem;
+}
+
 .ltr {
   direction: ltr;
   unicode-bidi: isolate;

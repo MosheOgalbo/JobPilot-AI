@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 DraftLanguage = Literal["he", "en"]
+SentenceKind = Literal["fact", "framing"]
 
 
 class DraftClaim(BaseModel):
@@ -26,6 +27,14 @@ class DraftClaim(BaseModel):
         return cleaned
 
 
+class DraftSentence(BaseModel):
+    """One line of the letter. A fact cites evidence. Framing does not."""
+
+    text: str = Field(min_length=1)
+    kind: SentenceKind = "framing"
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
 class ApplicationDraft(BaseModel):
     """The letter the user will approve later. Creating it does not send it."""
 
@@ -33,4 +42,5 @@ class ApplicationDraft(BaseModel):
     subject: str = Field(min_length=1)
     body: str = Field(min_length=1)
     claims: list[DraftClaim] = Field(default_factory=list)
+    sentences: list[DraftSentence] = Field(default_factory=list)
     language: DraftLanguage

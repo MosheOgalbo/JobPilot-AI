@@ -11,17 +11,26 @@ from app.schemas.intent import Intent
 _FLOWS = frozenset({"apply", "skills", "links", "people"})
 
 
+_MAX_PLAN = 3
+
+
 def build_plan(intent: Intent) -> list[str]:
-    """The primary flow, then one different follow-up. Never more than two."""
-    # שיחה חופשית אינה מסלול משימה, ואין לה המשך
+    """The flows this reading needs, primary first. At most three."""
+    named = _unique([name for name in intent.agents if name in _FLOWS])
+    follow = intent.follow_up if intent.follow_up in _FLOWS else None
+    # שיחה בלי משימה אינה מסלול. משימה שצמודה אליה כן רצה
     if intent.intent not in _FLOWS:
-        return []
+        if follow and follow not in named:
+            named.append(follow)
+        return named[:_MAX_PLAN]
     plan: list[str] = [intent.intent]
-    follow = intent.follow_up
+    for name in named:
+        if name not in plan:
+            plan.append(name)
     # אותו מסלול פעמיים אינו בקשה שנייה
-    if follow and follow != intent.intent and follow in _FLOWS:
+    if follow and follow not in plan:
         plan.append(follow)
-    return plan
+    return plan[:_MAX_PLAN]
 
 
 def route_by_intent(state: JobPilotState) -> str:
@@ -39,10 +48,16 @@ def route_by_intent(state: JobPilotState) -> str:
         return "clarify"
     name, _confidence = parsed
     # שיחה בלי כלים. ביטחון נמוך כבר חזר להבהרה למעלה
+    planned = [item for item in (state.get("plan") or []) if item in _FLOWS]
+    # הרשימה שנבנתה מההבנה קודמת לתווית הבודדת, כשהיא כבר נשמרה
     if name == "chat":
+        if planned:
+            return f"{planned[0]}_flow"
         return "chat"
     if name not in _FLOWS:
         return "clarify"
+    if planned:
+        return f"{planned[0]}_flow"
     return f"{name}_flow"
 
 
@@ -87,6 +102,25 @@ def route_after_advance(state: JobPilotState) -> str:
     if step < len(plan):
         return f"{plan[step]}_flow"
     return "compose"
+
+
+def route_after_review(state: JobPilotState) -> str:
+    """A pass ends the turn. A missing flow runs next. Otherwise the reply is rewritten once."""
+    if not state.get("review_send_back"):
+        return "respond"
+    pending = [name for name in (state.get("review_pending") or []) if name in _FLOWS]
+    if pending:
+        return f"{pending[0]}_flow"
+    return "rework"
+
+
+def _unique(names: list[str]) -> list[str]:
+    """Keep the first time each flow appears."""
+    seen: list[str] = []
+    for name in names:
+        if name not in seen:
+            seen.append(name)
+    return seen
 
 
 def route_entry(text: str) -> str:

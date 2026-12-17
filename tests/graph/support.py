@@ -35,6 +35,8 @@ def settings(**overrides: Any) -> Settings:
         "max_cost_per_run_usd": 1,
         "intent_confidence_threshold": 0.7,
         "max_rewrites": 2,
+        "answer_review_enabled": False,
+        "max_answer_reviews": 1,
         "jobs_source": "fixtures",
         "record_runs": False,
     }
@@ -108,12 +110,35 @@ def deps_for(*replies: Any, **overrides: Any) -> tuple[GraphDeps, dict[str, Reco
     return ports, recorders
 
 
-def intent(name: str, confidence: float = 0.93, follow_up: str | None = None) -> Any:
+def intent(
+    name: str,
+    confidence: float = 0.93,
+    follow_up: str | None = None,
+    reading: str = "",
+    agents: list[str] | None = None,
+) -> Any:
     """One supervisor tool call. follow_up is a second flow when the user asked for two tasks."""
     fields: dict[str, Any] = {"intent": name, "confidence": confidence}
     if follow_up:
         fields["follow_up"] = follow_up
+    if reading:
+        fields["reading"] = reading
+    if agents:
+        fields["agents"] = agents
     return tool_call_message("Intent", **fields)
+
+
+def answer_review(*, ok: bool, missing: list[str] | None = None, note: str = "") -> Any:
+    """One closing check. A failure can name flows that still have to run."""
+    return tool_call_message(
+        "AnswerReview",
+        understood=ok,
+        answers_request=ok,
+        quality_ok=ok,
+        send_back=not ok,
+        missing_agents=missing or [],
+        note=note,
+    )
 
 
 def fit() -> Any:
