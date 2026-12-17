@@ -528,6 +528,14 @@ class JobPilotService:
             return {"profile_id": chosen, "items": []}
         return {"profile_id": chosen, "items": self._memory.recall("", chosen).lines}
 
+    def threads_view(self, profile_id: str | None = None) -> dict[str, object]:
+        """Saved chats for one profile. A store without a list returns none."""
+        chosen = resolve_profile_id(profile_id, self.settings.profile_id)
+        lister = getattr(self._memory, "list_threads", None)
+        if self._memory is None or lister is None:
+            return {"profile_id": chosen, "threads": []}
+        return {"profile_id": chosen, "threads": lister(chosen)}
+
     def usage_view(self, profile_id: str | None = None) -> dict[str, object]:
         """Cost, model calls, and finished runs for one user."""
         chosen = resolve_profile_id(profile_id, self.settings.profile_id)

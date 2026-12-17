@@ -1,5 +1,5 @@
 import { liveStream } from "./live";
-import type { AuditRow, Catalog, Decision, Lang, StreamEvent, ThreadState, Usage } from "./types";
+import type { AuditRow, Catalog, Decision, Lang, StreamEvent, ThreadList, ThreadState, Usage } from "./types";
 
 function headers(userId: string, apiKey: string, lang: Lang): Headers {
   const value = new Headers({ "accept-language": lang, "x-jobpilot-user": userId });
@@ -29,6 +29,13 @@ export async function getReadyMessage(): Promise<string | null> {
   } catch {
     return "";
   }
+}
+
+export async function getThreads(userId: string, apiKey: string): Promise<ThreadList> {
+  const response = await fetch("/api/threads", { headers: headers(userId, apiKey, "he") });
+  if (!response.ok) return { profile_id: "", threads: [] };
+  const body = (await response.json()) as Partial<ThreadList>;
+  return { profile_id: String(body.profile_id || ""), threads: body.threads || [] };
 }
 
 export async function getThread(threadId: string, userId: string, apiKey: string): Promise<ThreadState | null> {

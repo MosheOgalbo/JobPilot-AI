@@ -11,6 +11,7 @@ from app.db.memory import (
     fold_summary,
     memory_preface,
     session_from_messages,
+    thread_title,
 )
 from app.graph.builder import build_graph
 from app.graph.nodes.common import ask, bind_deps, model_messages
@@ -53,6 +54,12 @@ def test_a_weak_intent_is_not_a_long_term_fact() -> None:
     )
     assert [item.memory_key for item in vague] == ["language"]
     assert {item.memory_key for item in sure} == {"language", "last_intent", "selected_job", "last_write"}
+
+
+def test_thread_title_uses_the_first_user_line() -> None:
+    """The sidebar shows the user's line, not the assistant reply."""
+    assert thread_title("user: חפש משרות backend\nassistant: בחרתי") == "חפש משרות backend"
+    assert thread_title("assistant: only a reply") == ""
 
 
 def test_memory_preface_is_labelled_as_data() -> None:

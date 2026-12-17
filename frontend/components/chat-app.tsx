@@ -5,9 +5,10 @@ import { FormEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState 
 import { AccountPanel } from "@/components/account-panel";
 import { DecisionCard } from "@/components/decision-card";
 import { AssistantMark, MessageLog, type LogEntry } from "@/components/message-log";
+import { ThreadList } from "@/components/thread-list";
 import { Button } from "@/components/ui/button";
-import { getAccess, getAudit, getCatalog, getMemory, getReadyMessage, getThread, getUsage, postChat, postResume, uploadDocument, wipeProfile } from "@/lib/api";
-import type { AuditRow, Catalog, Decision, Lang, Pending, StreamEvent, Usage } from "@/lib/types";
+import { getAccess, getAudit, getCatalog, getMemory, getReadyMessage, getThread, getThreads, getUsage, postChat, postResume, uploadDocument, wipeProfile } from "@/lib/api";
+import type { AuditRow, Catalog, Decision, Lang, Pending, SavedThread, StreamEvent, ThreadState, Usage } from "@/lib/types";
 
 let nextId = 1;
 
@@ -34,6 +35,8 @@ export function ChatApp() {
   const [memory, setMemory] = useState<string[]>([]);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [audit, setAudit] = useState<AuditRow[]>([]);
+  const [threads, setThreads] = useState<SavedThread[]>([]);
+  const [account, setAccount] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [keyRequired, setKeyRequired] = useState(false);
   const [notice, setNotice] = useState("");
@@ -121,11 +124,55 @@ export function ChatApp() {
     }
   }
 
+  function entriesFrom(thread: ThreadState): LogEntry[] {
+    const restored: LogEntry[] = (thread.messages || []).map((item) => ({
+      id: nextId++,
+      role: item.role === "user" ? "user" : "assistant",
+      text: item.content || "",
+    }));
+    const answer = thread.answer || "";
+    if (answer && !restored.some((item) => item.role === "assistant" && item.text === answer)) {
+      restored.push({ id: nextId++, role: "assistant", text: answer });
+    }
+    const question = thread.pending?.question || "";
+    if (question && !restored.some((item) => item.text === question)) {
+      restored.push({ id: nextId++, role: "assistant", text: question });
+    }
+    return restored;
+  }
+
   async function refreshSide(key: string, id: string) {
-    const [items, totals, rows] = await Promise.all([getMemory(id, key), getUsage(id, key), getAudit(id, key)]);
+    const [items, totals, rows, listed] = await Promise.all([
+      getMemory(id, key),
+      getUsage(id, key),
+      getAudit(id, key),
+      getThreads(id, key),
+    ]);
     setMemory(items);
     setUsage(totals);
     setAudit(rows);
+    setThreads(listed.threads);
+    if (listed.profile_id) setAccount(listed.profile_id);
+  }
+
+  async function openThread(id: string) {
+    if (waitingRef.current || id === threadRef.current) return;
+    const thread = await getThread(id, userId(), apiKey);
+    if (!thread) {
+      setNotice(t("error.internal"));
+      return;
+    }
+    threadRef.current = id;
+    setThreadId(id);
+    localStorage.setItem("jobpilot-thread", id);
+    setEntries(entriesFrom(thread));
+    pendingRef.current = thread.pending;
+    setPending(thread.pending);
+    setNotice("");
+    setStatus("");
+    queueRef.current = [];
+    setQueuedNote("");
+    liveAnswer.current = null;
   }
 
   useEffect(() => {
@@ -154,19 +201,7 @@ export function ChatApp() {
         setThreadId(null);
         return;
       }
-      const restored: LogEntry[] = (thread.messages || []).map((item) => ({
-        id: nextId++,
-        role: item.role === "user" ? "user" : "assistant",
-        text: item.content || "",
-      }));
-      const answer = thread.answer || "";
-      if (answer && !restored.some((item) => item.role === "assistant" && item.text === answer)) {
-        restored.push({ id: nextId++, role: "assistant", text: answer });
-      }
-      const question = thread.pending?.question || "";
-      if (question && !restored.some((item) => item.text === question)) {
-        restored.push({ id: nextId++, role: "assistant", text: question });
-      }
+      const restored = entriesFrom(thread);
       if (cancelled || threadRef.current !== storedThread) return;
       setEntries(restored);
       pendingRef.current = thread.pending;
@@ -238,6 +273,7 @@ export function ChatApp() {
     }
     setMemory([]);
     setAudit([]);
+    setThreads([]);
     setUsage({ cost_usd: 0, model_calls: 0, run_count: 0 });
     setThreadId(null);
     localStorage.removeItem("jobpilot-thread");
@@ -319,12 +355,23 @@ export function ChatApp() {
     await pump();
   }
 
+  const openTitle = entries.find((item) => item.role === "user")?.text.slice(0, 80) || t("ui.chat_untitled");
+  const visibleThreads =
+    threads.some((item) => item.thread_id === threadId) || !threadId
+      ? threads
+      : [{ thread_id: threadId, title: openTitle, updated_at: "" }, ...threads];
+
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-paper text-ink">
       <header className="sticky top-0 z-10 flex items-center justify-between gap-4 bg-accent px-4 py-3 text-paper">
         <div className="min-w-0">
           <h1 className="text-balance text-lg font-semibold leading-6">{t("ui.title")}</h1>
           <p className="truncate text-sm text-paper/80">{t("ui.subtitle")}</p>
+          {account ? (
+            <p className="truncate text-xs text-paper/70" dir="ltr" title={account}>
+              {t("ui.account").replace("{name}", account)}
+            </p>
+          ) : null}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-3">
           {keyRequired ? (
@@ -374,7 +421,14 @@ export function ChatApp() {
         </div>
       </header>
       <main className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 gap-4 px-4">
+      <aside className="my-4 hidden w-60 shrink-0 overflow-y-auto rounded-2xl border border-ink/10 bg-white p-4 lg:block">
+        <ThreadList catalog={catalog} threads={visibleThreads} activeId={threadId} onOpen={(id) => void openThread(id)} />
+      </aside>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <details className="border-b border-ink/10 py-2 lg:hidden">
+          <summary className="cursor-pointer font-semibold">{t("ui.chats")}</summary>
+          <ThreadList catalog={catalog} threads={visibleThreads} activeId={threadId} onOpen={(id) => void openThread(id)} />
+        </details>
         <div ref={scroller} className="flex min-h-0 flex-1 flex-col overflow-y-auto" onScroll={onScroll}>
           <MessageLog
             entries={entries}

@@ -54,6 +54,16 @@ def access(settings: Annotated[Settings, Depends(get_settings_dep)]) -> dict[str
     return {"required": settings.api_key is not None}
 
 
+@private.get("/api/threads")
+def threads(
+    request: Request,
+    service: Annotated[JobPilotService, Depends(get_service)],
+    settings: Annotated[Settings, Depends(get_settings_dep)],
+) -> dict[str, object]:
+    """Chats for the caller. Another profile's rows are not included."""
+    return service.threads_view(request_profile(request, settings))
+
+
 @private.get("/api/threads/{thread_id}")
 async def thread_state(
     thread_id: str,

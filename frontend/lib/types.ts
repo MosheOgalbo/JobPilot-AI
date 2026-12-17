@@ -52,6 +52,17 @@ export type AuditRow = {
   ts?: string;
 };
 
+export type SavedThread = {
+  thread_id: string;
+  title: string;
+  updated_at: string;
+};
+
+export type ThreadList = {
+  profile_id: string;
+  threads: SavedThread[];
+};
+
 export type Usage = {
   cost_usd: number;
   model_calls: number;

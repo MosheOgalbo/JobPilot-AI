@@ -76,6 +76,15 @@ def _client(
     return TestClient(app), writers, wiped
 
 
+def test_thread_list_names_the_caller_and_starts_empty() -> None:
+    """The list is the caller's profile. A fresh app has no saved chats."""
+    client, _writers, _wiped = _client()
+    with client:
+        listed = client.get("/api/threads", headers={"x-jobpilot-user": "user-a"})
+    assert listed.status_code == 200
+    assert listed.json() == {"profile_id": "user-a", "threads": []}
+
+
 def test_health_ready_and_security_headers() -> None:
     """Liveness is cheap. Readiness is the injected report. Headers are always set."""
     client, _writers, _wiped = _client()

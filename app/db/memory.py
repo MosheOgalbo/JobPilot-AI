@@ -192,6 +192,51 @@ def upsert_session(conn: Connection, thread_id: str, profile_id: str, summary: s
     )
 
 
+def thread_title(summary: str) -> str:
+    """The first user line, clipped. A summary without one stays blank."""
+    for line in summary.splitlines():
+        if not line.startswith("user:"):
+            continue
+        title = line.removeprefix("user:").strip()
+        if title:
+            return title[:80]
+    return ""
+
+
+def list_sessions(conn: Connection, profile_id: str, limit: int = 40) -> list[dict[str, str]]:
+    """This profile's chats, newest first. Another profile's rows are not returned."""
+    if not profile_id:
+        return []
+    rows = (
+        conn.execute(
+            text(
+                """
+                SELECT thread_id, summary, updated_at
+                FROM sessions
+                WHERE profile_id = :profile_id
+                ORDER BY updated_at DESC
+                LIMIT :limit
+                """
+            ),
+            {"profile_id": profile_id, "limit": limit},
+        )
+        .mappings()
+        .all()
+    )
+    items: list[dict[str, str]] = []
+    for row in rows:
+        updated = row["updated_at"]
+        stamp = updated.isoformat() if hasattr(updated, "isoformat") else str(updated or "")
+        items.append(
+            {
+                "thread_id": str(row["thread_id"]),
+                "title": thread_title(str(row["summary"] or "")),
+                "updated_at": stamp,
+            }
+        )
+    return items
+
+
 def load_session(conn: Connection, thread_id: str) -> str:
     """The stored summary, or an empty string when this thread is new."""
     if not thread_id:
@@ -294,6 +339,18 @@ class PostgresMemory:
             logger.warning("memory read failed type=%s", type(exc).__name__)
             return Recalled()
         return combine_profile_memory(summary, others, lines)
+
+    def list_threads(self, profile_id: str) -> list[dict[str, str]]:
+        """Chats saved for this profile. A database error returns an empty list."""
+        if not profile_id:
+            return []
+        try:
+            self._ensure()
+            with connection(self._url) as conn:
+                return list_sessions(conn, profile_id)
+        except Exception as exc:
+            logger.warning("memory list failed type=%s", type(exc).__name__)
+            return []
 
     def remember_turn(self, turn: MemoryTurn) -> None:
         """Store the summary and replace the structured facts."""
