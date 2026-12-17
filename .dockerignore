@@ -5,8 +5,14 @@
 .env
 secrets
 data/runtime
+data/profile/uploads
 **/__pycache__
 .pytest_cache
+.mypy_cache
+.ruff_cache
+.DS_Store
+*.tsbuildinfo
+frontend
 course-reference
 examples
 tests

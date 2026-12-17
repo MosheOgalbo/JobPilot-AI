@@ -30,7 +30,7 @@ export function ThreadList({
                 type="button"
                 aria-current={current ? "page" : undefined}
                 title={title}
-                className={`w-full truncate rounded-xl px-3 py-2 text-start text-sm ${current ? "bg-accent text-paper" : "text-ink hover:bg-ink/5"}`}
+                className={`w-full truncate rounded-xl px-3 py-2.5 text-start text-sm ${current ? "bg-accent text-paper" : "bg-white/70 text-ink hover:bg-white"}`}
                 onClick={() => onOpen(thread.thread_id)}
               >
                 {title}

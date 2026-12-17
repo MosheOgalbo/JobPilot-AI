@@ -37,6 +37,7 @@ export function ChatApp() {
   const [audit, setAudit] = useState<AuditRow[]>([]);
   const [threads, setThreads] = useState<SavedThread[]>([]);
   const [account, setAccount] = useState("");
+  const [chatsOpen, setChatsOpen] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [keyRequired, setKeyRequired] = useState(false);
   const [notice, setNotice] = useState("");
@@ -151,7 +152,10 @@ export function ChatApp() {
     setMemory(items);
     setUsage(totals);
     setAudit(rows);
-    setThreads(listed.threads);
+    setThreads((current) => {
+      const known = new Set(listed.threads.map((row) => row.thread_id));
+      return [...listed.threads, ...current.filter((row) => !known.has(row.thread_id))];
+    });
     if (listed.profile_id) setAccount(listed.profile_id);
   }
 
@@ -356,57 +360,69 @@ export function ChatApp() {
   }
 
   const openTitle = entries.find((item) => item.role === "user")?.text.slice(0, 80) || t("ui.chat_untitled");
+
+  function startNewChat() {
+    if (threadId) {
+      const item = { thread_id: threadId, title: openTitle, updated_at: "" };
+      setThreads((current) => [item, ...current.filter((row) => row.thread_id !== threadId)]);
+    }
+    setChatsOpen(false);
+    setThreadId(null);
+    localStorage.removeItem("jobpilot-thread");
+    setEntries([]);
+    setPending(null);
+    pendingRef.current = null;
+    threadRef.current = null;
+    queueRef.current = [];
+    setQueuedNote("");
+    setNotice("");
+  }
+
+  function pickThread(id: string) {
+    setChatsOpen(false);
+    void openThread(id);
+  }
+
   const visibleThreads =
     threads.some((item) => item.thread_id === threadId) || !threadId
       ? threads
       : [{ thread_id: threadId, title: openTitle, updated_at: "" }, ...threads];
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-paper text-ink">
-      <header className="sticky top-0 z-10 flex items-center justify-between gap-4 bg-accent px-4 py-3 text-paper">
-        <div className="min-w-0">
-          <h1 className="text-balance text-lg font-semibold leading-6">{t("ui.title")}</h1>
-          <p className="truncate text-sm text-paper/80">{t("ui.subtitle")}</p>
+    <div className="flex h-dvh overflow-hidden bg-paper text-ink">
+      {chatsOpen ? (
+        <button
+          type="button"
+          className="fixed inset-0 z-20 bg-ink/40 md:hidden"
+          aria-label={t("ui.close_chats")}
+          onClick={() => setChatsOpen(false)}
+        />
+      ) : null}
+      <aside
+        className={`${chatsOpen ? "flex" : "hidden"} fixed inset-y-0 start-0 z-30 w-72 flex-col border-e border-ink/10 bg-[#e7e2d8] md:static md:flex`}
+      >
+        <div className="flex items-center justify-between gap-2 px-4 py-4">
+          <h1 className="text-lg font-semibold">{t("ui.title")}</h1>
+          <button type="button" className="text-sm font-semibold text-muted md:hidden" onClick={() => setChatsOpen(false)}>
+            {t("ui.close_chats")}
+          </button>
+        </div>
+        <div className="px-3">
+          <Button className="w-full" onClick={startNewChat}>
+            {t("ui.new_chat")}
+          </Button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
+          <ThreadList catalog={catalog} threads={visibleThreads} activeId={threadId} onOpen={pickThread} />
+        </div>
+        <div className="flex flex-col gap-2 border-t border-ink/10 px-3 py-3">
           {account ? (
-            <p className="truncate text-xs text-paper/70" dir="ltr" title={account}>
+            <p className="truncate text-sm text-muted" dir="ltr" title={account}>
               {t("ui.account").replace("{name}", account)}
             </p>
           ) : null}
-        </div>
-        <div className="flex flex-wrap items-center justify-end gap-3">
-          {keyRequired ? (
-            <input
-              className="min-h-11 min-w-0 rounded-md border border-paper/30 bg-transparent px-3 text-paper"
-              type="password"
-              autoComplete="off"
-              placeholder={t("ui.api_key")}
-              aria-label={t("ui.api_key")}
-              value={apiKey}
-              onChange={(event) => {
-                const value = event.target.value.trim();
-                setApiKey(value);
-                sessionStorage.setItem("jobpilot-api-key", value);
-              }}
-            />
-          ) : null}
           <Button
-            variant="quiet"
-            onClick={() => {
-              setThreadId(null);
-              localStorage.removeItem("jobpilot-thread");
-              setEntries([]);
-              setPending(null);
-              pendingRef.current = null;
-              threadRef.current = null;
-              queueRef.current = [];
-              setQueuedNote("");
-              setNotice("");
-            }}
-          >
-            {t("ui.new_chat")}
-          </Button>
-          <Button
-            variant="quiet"
+            variant="secondary"
             onClick={() => {
               const next: Lang = lang === "he" ? "en" : "he";
               setLang(next);
@@ -419,17 +435,30 @@ export function ChatApp() {
             {t("ui.language")}
           </Button>
         </div>
-      </header>
-      <main className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 gap-4 px-4">
-      <aside className="my-4 hidden w-60 shrink-0 overflow-y-auto rounded-2xl border border-ink/10 bg-white p-4 lg:block">
-        <ThreadList catalog={catalog} threads={visibleThreads} activeId={threadId} onOpen={(id) => void openThread(id)} />
       </aside>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <details className="border-b border-ink/10 py-2 lg:hidden">
-          <summary className="cursor-pointer font-semibold">{t("ui.chats")}</summary>
-          <ThreadList catalog={catalog} threads={visibleThreads} activeId={threadId} onOpen={(id) => void openThread(id)} />
-        </details>
-        <div ref={scroller} className="flex min-h-0 flex-1 flex-col overflow-y-auto" onScroll={onScroll}>
+        <header className="flex items-center gap-3 border-b border-ink/10 px-4 py-3">
+          <button type="button" className="min-h-11 font-semibold md:hidden" onClick={() => setChatsOpen(true)}>
+            {t("ui.chats")}
+          </button>
+          <p className="min-w-0 flex-1 truncate text-sm text-muted">{t("ui.subtitle")}</p>
+          {keyRequired ? (
+            <input
+              className="min-h-11 min-w-0 rounded-md border border-ink/15 bg-white px-3"
+              type="password"
+              autoComplete="off"
+              placeholder={t("ui.api_key")}
+              aria-label={t("ui.api_key")}
+              value={apiKey}
+              onChange={(event) => {
+                const value = event.target.value.trim();
+                setApiKey(value);
+                sessionStorage.setItem("jobpilot-api-key", value);
+              }}
+            />
+          ) : null}
+        </header>
+        <div ref={scroller} className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col overflow-y-auto px-4" onScroll={onScroll}>
           <MessageLog
             entries={entries}
             empty={t("ui.empty")}
@@ -447,7 +476,7 @@ export function ChatApp() {
             </div>
           ) : null}
         </div>
-        <div className="flex shrink-0 flex-col bg-paper">
+        <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col bg-paper px-4">
           <form className="flex flex-col gap-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]" onSubmit={(event) => void sendMessage(event)}>
           {notice ? (
             <p className="text-pretty text-sm text-ink" role="alert">
@@ -501,7 +530,7 @@ export function ChatApp() {
             ) : null}
           </div>
           </form>
-          <details className="max-h-36 overflow-y-auto lg:hidden">
+          <details className="max-h-36 overflow-y-auto">
           <summary className="cursor-pointer font-semibold">{t("ui.details")}</summary>
           <AccountPanel
             catalog={catalog}
@@ -513,16 +542,6 @@ export function ChatApp() {
           </details>
         </div>
       </div>
-      <aside className="my-4 hidden w-72 shrink-0 overflow-y-auto rounded-2xl border border-ink/10 bg-white p-4 lg:block">
-        <AccountPanel
-          catalog={catalog}
-          memory={memory}
-          usage={usage}
-          audit={audit}
-          onWipe={() => void wipeStored()}
-        />
-      </aside>
-      </main>
     </div>
   );
 }

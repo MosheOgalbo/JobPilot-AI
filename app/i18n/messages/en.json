@@ -56,6 +56,7 @@
   "ui.language": "עברית",
   "ui.new_chat": "New chat",
   "ui.chats": "Chats",
+  "ui.close_chats": "Close",
   "ui.no_chats": "No saved chats",
   "ui.chat_untitled": "Chat",
   "ui.account": "User: {name}",

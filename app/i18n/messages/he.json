@@ -55,6 +55,7 @@
   "ui.language": "English",
   "ui.new_chat": "שיחה חדשה",
   "ui.chats": "שיחות",
+  "ui.close_chats": "סגור",
   "ui.no_chats": "אין שיחות שמורות",
   "ui.chat_untitled": "שיחה",
   "ui.account": "משתמש: {name}",
