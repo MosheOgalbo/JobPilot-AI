@@ -10,4 +10,5 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
 export const dynamic = "force-dynamic";
 export const GET = forward;
 export const POST = forward;
+export const PATCH = forward;
 export const DELETE = forward;

@@ -10,7 +10,7 @@ from langgraph.types import interrupt
 
 from app.graph.conversation import answers_with_file, read_uploaded_file, vague_search
 from app.graph.nodes.common import ask, classified_text, deps, human, language_of, last_user_text, run_stamp
-from app.graph.routing import build_plan
+from app.graph.routing import build_plan, order_plan
 from app.graph.session_lookup import clip_for_reply, earlier_user_lines, last_assistant_line, names_a_task
 from app.graph.state import JobPilotState
 from app.guardrails.untrusted import wrap_untrusted
@@ -138,7 +138,9 @@ def supervisor(state: JobPilotState, config: RunnableConfig) -> dict[str, Any]:
         threshold=threshold,
     )
     # פרט חסר עוצר את התוכנית. השאלה נבחרת בצומת ההבהרה
-    plan = build_plan(value) if value.confidence >= threshold and not topic else []
+    raw_plan = build_plan(value) if value.confidence >= threshold and not topic else []
+    # קישורים רצים לפני עצירה על בחירת משרה. פערי מיומנות מחכים להתאמות אם החיפוש עוד לא רץ
+    plan = order_plan(raw_plan, has_fits=bool(merged.get("job_fits")))
     return {
         **stamp,
         **update,

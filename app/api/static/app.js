@@ -8,6 +8,7 @@ const languageButton = document.querySelector("#language");
 const apiKeyInput = document.querySelector("#api-key");
 const freshButton = document.querySelector("#fresh");
 const memoryNote = document.querySelector("#memory");
+const inboxNote = document.querySelector("#inbox");
 const usageNote = document.querySelector("#usage");
 const title = document.querySelector("#title");
 
@@ -95,7 +96,27 @@ async function loadMemory() {
   if (!response.ok) return;
   const data = await response.json();
   showMemory(data.items || []);
+  await loadInbox();
   await loadUsage();
+}
+
+async function loadInbox() {
+  const response = await fetch("/api/inbox", { headers: userHeaders() });
+  if (!response.ok || !inboxNote) return;
+  const data = await response.json();
+  const waiting = data.waiting || [];
+  const stale = data.stale_applications || [];
+  const proposals = data.proposals || [];
+  if (!waiting.length && !stale.length && !proposals.length) {
+    inboxNote.hidden = true;
+    inboxNote.textContent = "";
+    return;
+  }
+  inboxNote.hidden = false;
+  const titles = waiting.map((item) => item.title || text("ui.chat_untitled"));
+  const proposalTitles = proposals.map((item) => item.summary || `${item.company || ""} · ${item.title || ""}`.trim());
+  const parts = [...titles, ...proposalTitles].filter(Boolean);
+  inboxNote.textContent = `${text("ui.waiting")}: ${parts.join(" · ") || text("ui.waiting_empty")}`;
 }
 
 async function loadUsage() {

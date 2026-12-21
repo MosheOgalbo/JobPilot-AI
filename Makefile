@@ -41,4 +41,6 @@ demo:            ## the scripted 7-minute demo for the course presentation
 	$(PY) -m scripts.demo
 run:             ## start the API + UI on http://127.0.0.1:8000
 	$(PY) -m uvicorn app.api.main:app --reload
-.PHONY: help setup examples check-env db-up app-up db-down db-reset seed test test-int lint fmt typecheck smoke eval eval-chat demo run
+routines:        ## proposal-only scans (needs ROUTINES_ENABLED=true)
+	$(PY) -m app.routines.run
+.PHONY: help setup examples check-env db-up app-up db-down db-reset seed test test-int lint fmt typecheck smoke eval eval-chat demo run routines

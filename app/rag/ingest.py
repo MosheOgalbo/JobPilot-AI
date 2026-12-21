@@ -21,6 +21,8 @@ _JOBS_DIR = Path(__file__).resolve().parents[2] / "data" / "fixtures" / "jobs"
 _INDEXED_BOARDS = ("civil-service.json", "dev-roles.json")
 
 logger = logging.getLogger("jobpilot.rag")
+# חותמת קבצי המשרות אחרי אינדקס מוצלח. חיפוש חוזר לא בונה מחדש כששום קובץ לא השתנה
+_JOBS_STAMP: dict[str, tuple[object, ...]] = {}
 
 
 @dataclass(frozen=True)
@@ -50,7 +52,34 @@ def index_profile(settings: Settings) -> int:
 
 def index_jobs(settings: Settings) -> int:
     """Index tenders and the sample development roles. A second run changes nothing."""
-    return _sync(open_store(settings, collection_name=JOBS_COLLECTION), build_job_chunks(settings), "job_index")
+    changed = _sync(open_store(settings, collection_name=JOBS_COLLECTION), build_job_chunks(settings), "job_index")
+    # החותמת נשמרת רק אחרי סנכרון, כדי שכשל לא ייחשב כאינדקס עדכני
+    _JOBS_STAMP[settings.chroma_persist_dir] = _jobs_stamp(settings)
+    return changed
+
+
+def ensure_jobs_index(settings: Settings) -> int:
+    """Index jobs only when the fixture stamp changed or the collection is empty."""
+    stamp = _jobs_stamp(settings)
+    store = open_store(settings, collection_name=JOBS_COLLECTION)
+    stored = store.get().get("ids") or []
+    # אותו תהליך, אותם קבצים, ויש שורות: החיפוש קורא את האינדקס הקיים
+    if _JOBS_STAMP.get(settings.chroma_persist_dir) == stamp and stored:
+        return 0
+    return index_jobs(settings)
+
+
+def _jobs_stamp(settings: Settings) -> tuple[object, ...]:
+    """Fixture names plus mtime and size. A missing file is part of the stamp."""
+    parts: list[object] = [settings.embedding_model, settings.chroma_persist_dir]
+    for name in _INDEXED_BOARDS:
+        path = _JOBS_DIR / name
+        if path.exists():
+            stat = path.stat()
+            parts.append((name, stat.st_mtime_ns, stat.st_size))
+        else:
+            parts.append((name, 0, 0))
+    return tuple(parts)
 
 
 def _sync(store: Chroma, chunks: list[IndexedChunk], label: str) -> int:

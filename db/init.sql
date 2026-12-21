@@ -63,11 +63,28 @@ CREATE TABLE IF NOT EXISTS user_memory (
     kind         TEXT NOT NULL CHECK (kind IN ('preference', 'fact', 'outcome')),
     content      TEXT NOT NULL,
     thread_id    TEXT NOT NULL DEFAULT '',
+    domain       TEXT NOT NULL DEFAULT 'profile',
+    source       TEXT NOT NULL DEFAULT 'graph',
+    confidence   DOUBLE PRECISION NOT NULL DEFAULT 1,
+    expires_at   TIMESTAMPTZ,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (profile_id, memory_key)
 );
+ALTER TABLE user_memory ADD COLUMN IF NOT EXISTS domain TEXT NOT NULL DEFAULT 'profile';
+ALTER TABLE user_memory ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'graph';
+ALTER TABLE user_memory ADD COLUMN IF NOT EXISTS confidence DOUBLE PRECISION NOT NULL DEFAULT 1;
+ALTER TABLE user_memory ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_user_memory_profile ON user_memory (profile_id);
+-- ערך חדש שסותר עובדה קיימת. הישן נשאר עד שהמשתמש מאשר
+CREATE TABLE IF NOT EXISTS memory_conflicts (
+    id           BIGSERIAL PRIMARY KEY,
+    profile_id   TEXT NOT NULL,
+    memory_key   TEXT NOT NULL,
+    old_content  TEXT NOT NULL,
+    new_content  TEXT NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 -- Running cost for one profile. A later turn adds only the new part of a thread.
 CREATE TABLE IF NOT EXISTS user_usage (
     profile_id   TEXT PRIMARY KEY,
@@ -84,3 +101,19 @@ CREATE TABLE IF NOT EXISTS thread_usage (
     model_calls  INTEGER NOT NULL DEFAULT 0,
     updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Candidate cards from a routine. A repeated key does not create a second row.
+CREATE TABLE IF NOT EXISTS inbox_proposals (
+    id            BIGSERIAL PRIMARY KEY,
+    profile_id    TEXT NOT NULL,
+    proposal_key  TEXT NOT NULL,
+    kind          TEXT NOT NULL CHECK (kind IN ('job_scan', 'stale_followup')),
+    job_id        TEXT NOT NULL DEFAULT '',
+    company       TEXT NOT NULL DEFAULT '',
+    title         TEXT NOT NULL DEFAULT '',
+    summary       TEXT NOT NULL DEFAULT '',
+    draft_trigger BOOLEAN NOT NULL DEFAULT FALSE,
+    payload       JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (profile_id, proposal_key)
+);
+CREATE INDEX IF NOT EXISTS idx_inbox_proposals_profile ON inbox_proposals (profile_id);

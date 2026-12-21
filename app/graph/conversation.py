@@ -28,6 +28,24 @@ _APPROVE = (
 )
 _FIT = ("תשווה", "השוו", "compare", "התאמה ל")
 _KEEP = ("אותה", "אותו", "את זו", "את זה", "this one", "that one", "הזאת")
+# תשובה מפורשת לשאלת «להשאיר או לחפש מחדש». ביטוי קצר מדי היה תופס משפט אחר
+_KEEP_LIST = (
+    "keep the current list",
+    "keep the list",
+    "keep this list",
+    "השאר את הרשימה",
+    "להשאיר את הרשימה",
+    "תשאיר את הרשימה",
+)
+_NEW_SEARCH = (
+    "start a new search",
+    "new search",
+    "search again",
+    "חיפוש חדש",
+    "לחפש מחדש",
+    "תחפש מחדש",
+    "חפש מחדש",
+)
 # הפניה למשהו שכבר נאמר או לקובץ. «משרה» לבדה אינה הפניה
 _POINTING = (
     "משרה זאת",
@@ -98,6 +116,18 @@ _SEARCH_ONLY = frozenset(
     }
 )
 _TOKEN = re.compile(r"[A-Za-z\u0590-\u05FF0-9]{3,}")
+
+
+def wants_new_search(text: str) -> bool:
+    """True when the user asked to drop the open list and search again."""
+    folded = normalize_question(text)
+    return any(phrase in folded for phrase in _NEW_SEARCH)
+
+
+def wants_keep_list(text: str) -> bool:
+    """True when the user asked to keep the openings already on the card."""
+    folded = normalize_question(text)
+    return any(phrase in folded for phrase in _KEEP_LIST)
 
 
 def is_constraint(text: str) -> bool:
@@ -199,8 +229,10 @@ def decision_for_card(message: str, card: dict[str, object]) -> dict[str, object
         picked = ordinal_job_id(message, jobs) or _label_job_id(message, jobs)
         if picked:
             return {"type": "select", "job_id": picked}
-        # אילוץ או משפט חדש סוגרים את הרשימה. אחרת ההודעה נתקעת מאחורי הכרטיס
-        return {"type": "cancel", "refine": True}
+        # חיפוש חדש נאמר במפורש. כל משפט אחר משאיר את הרשימה פתוחה
+        if wants_new_search(message):
+            return {"type": "cancel", "refine": True}
+        return None
     if kind in {"approve_draft", "approve_outreach"} and is_draft_approval(message):
         return {"type": "approve"}
     return None

@@ -7,8 +7,8 @@ import { DecisionCard } from "@/components/decision-card";
 import { AssistantMark, MessageLog, type LogEntry } from "@/components/message-log";
 import { ThreadList } from "@/components/thread-list";
 import { Button } from "@/components/ui/button";
-import { getAccess, getAudit, getCatalog, getMemory, getReadyMessage, getThread, getThreads, getUsage, postChat, postResume, uploadDocument, wipeProfile } from "@/lib/api";
-import type { AuditRow, Catalog, Decision, Lang, Pending, SavedThread, StreamEvent, ThreadState, Usage } from "@/lib/types";
+import { deleteMemory, getAccess, getApplications, getAudit, getCatalog, getInbox, getMemory, getReadyMessage, getThread, getThreads, getUsage, patchApplication, patchMemory, postChat, postResume, settleMemory, uploadDocument, wipeProfile } from "@/lib/api";
+import type { ApplicationRow, AuditRow, Catalog, Decision, Inbox, Lang, MemoryConflict, Pending, SavedThread, StreamEvent, ThreadState, Usage } from "@/lib/types";
 
 let nextId = 1;
 
@@ -33,8 +33,11 @@ export function ChatApp() {
   const [waiting, setWaiting] = useState(false);
   const [threadId, setThreadId] = useState<string | null>(null);
   const [memory, setMemory] = useState<string[]>([]);
+  const [conflicts, setConflicts] = useState<MemoryConflict[]>([]);
+  const [inbox, setInbox] = useState<Inbox>({ waiting: [], stale_applications: [], proposals: [] });
   const [usage, setUsage] = useState<Usage | null>(null);
   const [audit, setAudit] = useState<AuditRow[]>([]);
+  const [applications, setApplications] = useState<ApplicationRow[]>([]);
   const [threads, setThreads] = useState<SavedThread[]>([]);
   const [account, setAccount] = useState("");
   const [chatsOpen, setChatsOpen] = useState(false);
@@ -143,15 +146,20 @@ export function ChatApp() {
   }
 
   async function refreshSide(key: string, id: string) {
-    const [items, totals, rows, listed] = await Promise.all([
+    const [stored, totals, rows, listed, tracked, box] = await Promise.all([
       getMemory(id, key),
       getUsage(id, key),
       getAudit(id, key),
       getThreads(id, key),
+      getApplications(id, key),
+      getInbox(id, key),
     ]);
-    setMemory(items);
+    setMemory(stored.items);
+    setConflicts(stored.conflicts);
+    setInbox(box);
     setUsage(totals);
     setAudit(rows);
+    setApplications(tracked);
     setThreads((current) => {
       const known = new Set(listed.threads.map((row) => row.thread_id));
       return [...listed.threads, ...current.filter((row) => !known.has(row.thread_id))];
@@ -261,8 +269,8 @@ export function ChatApp() {
       await run(() => postResume(current, userId(), apiKey, lang, { type: "answer", value: message }, apply));
       return;
     }
-    // רשימת משרות פתוחה לא בולעת את המשפט הבא. השרת סוגר אותה ומריץ את הבקשה
-    if (pendingRef.current) {
+    // כרטיס אישור נשאר עד החלטה. רשימת משרות נשארת עד בחירה או חיפוש חדש מפורש
+    if (pendingRef.current && pendingRef.current.type !== "select_job" && pendingRef.current.type !== "clarify") {
       pendingRef.current = null;
       setPending(null);
     }
@@ -277,6 +285,7 @@ export function ChatApp() {
     }
     setMemory([]);
     setAudit([]);
+    setApplications([]);
     setThreads([]);
     setUsage({ cost_usd: 0, model_calls: 0, run_count: 0 });
     setThreadId(null);
@@ -413,7 +422,7 @@ export function ChatApp() {
           </Button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
-          <ThreadList catalog={catalog} threads={visibleThreads} activeId={threadId} onOpen={pickThread} />
+          <ThreadList catalog={catalog} threads={visibleThreads} inbox={inbox} activeId={threadId} onOpen={pickThread} />
         </div>
         <div className="flex flex-col gap-2 border-t border-ink/10 px-3 py-3">
           {account ? (
@@ -535,8 +544,30 @@ export function ChatApp() {
           <AccountPanel
             catalog={catalog}
             memory={memory}
+            conflicts={conflicts}
             usage={usage}
             audit={audit}
+            applications={applications}
+            onStatus={(jobId, status) => {
+              void patchApplication(userId(), apiKey, jobId, status).then((ok) => {
+                if (ok) setApplications((current) => current.map((row) => (row.job_id === jobId ? { ...row, status } : row)));
+              });
+            }}
+            onEditMemory={(memoryKey, content) => {
+              void patchMemory(userId(), apiKey, memoryKey, content).then((ok) => {
+                if (ok) void refreshSide(apiKey, userId());
+              });
+            }}
+            onDeleteMemory={(memoryKey) => {
+              void deleteMemory(userId(), apiKey, memoryKey).then((ok) => {
+                if (ok) void refreshSide(apiKey, userId());
+              });
+            }}
+            onSettle={(memoryKey, accept) => {
+              void settleMemory(userId(), apiKey, memoryKey, accept).then((ok) => {
+                if (ok) void refreshSide(apiKey, userId());
+              });
+            }}
             onWipe={() => void wipeStored()}
           />
           </details>

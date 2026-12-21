@@ -6,6 +6,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,14 +15,31 @@ from langgraph.types import Command
 from sqlalchemy import text
 
 from app.db.audit import list_audit
-from app.db.memory import MemoryFact, MemoryPort, MemoryTurn, clip, delete_memory, facts_from_state
+from app.db.inbox import delete_proposals, list_proposals
+from app.db.memory import (
+    MemoryFact,
+    MemoryPort,
+    MemoryTurn,
+    clip,
+    delete_memory,
+    facts_from_state,
+    split_memory_line,
+)
 from app.db.schema import apply_schema
 from app.db.session import connection
-from app.db.tracker import delete_applications
+from app.db.tracker import ALLOWED_STATUSES, delete_applications, list_applications, update_application_status
 from app.db.usage import UsagePort, delete_usage, resolve_profile_id
-from app.errors import ApprovalPendingError, InvalidDecisionsError, NoPendingApprovalError, ThreadNotFoundError
+from app.errors import (
+    ApplicationNotFoundError,
+    ApprovalPendingError,
+    InvalidDecisionsError,
+    InvalidStatusError,
+    MemoryNotFoundError,
+    NoPendingApprovalError,
+    ThreadNotFoundError,
+)
 from app.graph.builder import build_graph
-from app.graph.conversation import decision_for_card, is_constraint
+from app.graph.conversation import decision_for_card, is_constraint, wants_keep_list
 from app.graph.deps import GraphDeps, WritePort
 from app.graph.limits import begin_request, end_request
 from app.graph.session_lookup import clip_for_reply, repeated_answer
@@ -33,11 +51,12 @@ from app.mcp.approval_token import PostgresApprovalStore
 from app.mcp.client import LoadedTools
 from app.observability.run_recorder import JsonlRunSink, RunRecord
 from app.rag.documents import latest_upload_excerpt, store_client_document
-from app.rag.ingest import index_jobs
+from app.rag.ingest import ensure_jobs_index
 from app.rag.retriever import search_evidence
 from app.rag.retriever import search_jobs as retrieve_jobs
 from app.rag.store import delete_documents
 from app.settings import Settings
+from app.thread_locks import ThreadLockMap
 from app.tools.greenhouse import list_all_openings
 from app.tools.links import validate_links
 from app.tools.web_search import web_search
@@ -47,6 +66,9 @@ logger = logging.getLogger("jobpilot.service")
 AuditReader = Callable[[], list[dict[str, object]]]
 ProfileWiper = Callable[[], dict[str, int]]
 DocumentStore = Callable[[str, bytes], dict[str, object]]
+ApplicationReader = Callable[[], list[dict[str, object]]]
+ApplicationUpdater = Callable[[str, str], dict[str, object] | None]
+ProposalReader = Callable[[str], list[dict[str, object]]]
 
 
 @dataclass(frozen=True)
@@ -129,7 +151,7 @@ def runtime_deps(settings: Settings, loaded: LoadedTools) -> GraphDeps:
     def indexed_jobs(query: str) -> list[dict[str, Any]]:
         # האינדקס קודם. כשל בשליפה לא חוסם את Tavily
         try:
-            index_jobs(settings)
+            ensure_jobs_index(settings)
             found = retrieve_jobs(query, settings)
         except Exception as exc:
             logger.warning("job retrieval failed type=%s", type(exc).__name__)
@@ -190,6 +212,9 @@ class JobPilotService:
         ready: ReadyReport | None = None,
         memory: MemoryPort | None = None,
         usage: UsagePort | None = None,
+        list_apps: ApplicationReader | None = None,
+        update_app: ApplicationUpdater | None = None,
+        list_inbox: ProposalReader | None = None,
     ) -> None:
         """Keep the compiled graph. Tests pass readers so Postgres stays closed."""
         self.graph = graph
@@ -205,41 +230,88 @@ class JobPilotService:
         self._audit_rows = audit_rows or (lambda: _read_audit(settings))
         self._wipe_profile = wipe_profile or (lambda: _wipe(settings))
         self._store_document = store_document or (lambda name, raw: store_client_document(settings, name, raw))
+        self._list_apps = list_apps or (lambda: _read_applications(settings))
+        self._update_app = update_app or (lambda job_id, status: _update_application(settings, job_id, status))
+        self._list_inbox = list_inbox or (lambda profile_id: _read_proposals(settings, profile_id))
+        # משפט שלא בחר משרה נשמר עד שהמשתמש מאשר חיפוש חדש
+        self._select_hints: dict[str, str] = {}
+        # בקשה שנייה לאותו thread_id מחכה. שיחות שונות לא חוסמות זו את זו
+        self._locks = ThreadLockMap()
 
     async def prepare_chat(self, thread_id: str | None) -> str:
         """Issue a new thread, or refuse when the existing one is paused."""
         if thread_id is None:
             return uuid.uuid4().hex
-        snapshot = await self._require(thread_id)
-        if snapshot.interrupts:
-            raise ApprovalPendingError(thread_id)
-        return thread_id
+        async with self._locks.hold(thread_id):
+            snapshot = await self._require(thread_id)
+            if snapshot.interrupts:
+                raise ApprovalPendingError(thread_id)
+            return thread_id
 
     async def spoken_resume(self, thread_id: str | None, message: str) -> dict[str, Any] | None:
         """A chat line that answers the open card. None means the card still blocks a new run."""
         if not thread_id or not message.strip():
             return None
-        try:
-            snapshot = await self._require(thread_id)
-        except ThreadNotFoundError:
+        async with self._locks.hold(thread_id):
+            try:
+                snapshot = await self._require(thread_id)
+            except ThreadNotFoundError:
+                return None
+            if not snapshot.interrupts:
+                return None
+            raw = _interrupt_value(snapshot.interrupts)
+            decision = decision_for_card(message, raw)
+            if decision is not None:
+                hint = self._select_hints.pop(thread_id, "")
+                # חיפוש חדש משתמש במשפט שנשמר, לא במילים «חיפוש חדש»
+                if decision.get("refine") and hint:
+                    decision = {**decision, "search": hint}
+                return decision
+            # כרטיס בחירה נשאר פתוח. השרת ישאל אם להשאיר או לחפש מחדש
+            if raw.get("type") == "select_job":
+                if not wants_keep_list(message):
+                    self._select_hints[thread_id] = message
+                return {"type": "reshow"}
             return None
-        if not snapshot.interrupts:
-            return None
-        return decision_for_card(message, _interrupt_value(snapshot.interrupts))
 
     async def release_paused(self, thread_id: str) -> None:
         """Close a stale card so the same thread can search again. No reply is shown."""
-        await self.graph.ainvoke(Command(resume={"type": "cancel", "refine": True}), _config(thread_id))
+        async with self._locks.hold(thread_id):
+            await self.graph.ainvoke(Command(resume={"type": "cancel", "refine": True}), _config(thread_id))
+
+    async def reshow_select(
+        self,
+        thread_id: str,
+        *,
+        lang: Lang,
+        run_id: str,
+        message: str,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Show the open job list again. The checkpoint stays paused."""
+        chosen = run_id or uuid.uuid4().hex
+        async with self._locks.hold(thread_id):
+            snapshot = await self._require(thread_id)
+        raw = _interrupt_value(snapshot.interrupts) if snapshot.interrupts else {"type": "select_job"}
+        public = public_interrupt(raw, thread_id, chosen)
+        hint = (self._select_hints.get(thread_id) or "").strip()
+        # השאלה מוצגת על הכרטיס. הרשימה עצמה לא נמחקת
+        if hint and not wants_keep_list(hint):
+            public["question"] = t("status.keep_or_search_for", lang, text=clip_for_reply(hint))
+        else:
+            public["question"] = t("status.keep_or_search", lang)
+        yield _event("start", {"thread_id": thread_id, "run_id": chosen}, chosen, thread_id)
+        yield _event("interrupt", public, chosen, thread_id)
 
     async def prepare_resume(self, thread_id: str, decision: dict[str, Any]) -> None:
         """Refuse a resume that does not match the card that is waiting."""
-        snapshot = await self._require(thread_id)
-        if not snapshot.interrupts:
-            raise NoPendingApprovalError(thread_id)
-        raw = _interrupt_value(snapshot.interrupts)
-        allowed = _allowed(raw)
-        if decision.get("type") not in allowed:
-            raise InvalidDecisionsError(thread_id)
+        async with self._locks.hold(thread_id):
+            snapshot = await self._require(thread_id)
+            if not snapshot.interrupts:
+                raise NoPendingApprovalError(thread_id)
+            raw = _interrupt_value(snapshot.interrupts)
+            allowed = _allowed(raw)
+            if decision.get("type") not in allowed:
+                raise InvalidDecisionsError(thread_id)
 
     async def stream(
         self,
@@ -256,99 +328,102 @@ class JobPilotService:
         error_name: str | None = None
         before = telemetry_counters()
         request_clock = begin_request()
-        try:
-            yield _event("start", {"thread_id": thread_id, "run_id": chosen}, chosen, thread_id)
-            # ברכה לא מפעילה מודל ולא כלי. שומרים את התשובה כדי שהשיחה תמשיך
-            local = _local_reply(_message_of(payload), lang, self.settings)
-            if isinstance(payload, dict) and local:
-                await _store_reply(self.graph, thread_id, payload, local)
-                yield _event("done", {"answer": local}, chosen, thread_id)
-                return
-            # אותה שאלה בשיחה הזו חוזרת בלי מודל. כרטיס פתוח מוצג שוב
-            saved = await _session_reply(self.graph, thread_id, _message_of(payload), lang)
-            if isinstance(payload, dict) and saved:
-                yield _event("step", {"node": "session", "label": t("step.session", lang)}, chosen, thread_id)
-                if "interrupt" in saved:
-                    public = public_interrupt(saved["interrupt"], thread_id, chosen)
-                    paused = str(public.get("type") or "")
-                    yield _event("interrupt", public, chosen, thread_id)
-                    return
-                await _store_reply(self.graph, thread_id, payload, str(saved.get("answer") or ""))
-                yield _event("done", {"answer": str(saved.get("answer") or "")}, chosen, thread_id)
-                return
-            interrupted = False
+        async with self._locks.hold(thread_id):
             try:
-                async for item in self.graph.astream(
-                    payload, _config(thread_id), stream_mode=["updates", "custom"]
-                ):
-                    mode, update = _stream_part(item)
-                    if mode == "custom":
-                        if isinstance(update, dict) and update.get("type") == "step":
-                            node_name = str(update.get("node") or "")
-                            nodes.append(node_name)
+                yield _event("start", {"thread_id": thread_id, "run_id": chosen}, chosen, thread_id)
+                # ברכה לא מפעילה מודל ולא כלי. שומרים את התשובה כדי שהשיחה תמשיך
+                local = _local_reply(_message_of(payload), lang, self.settings)
+                if isinstance(payload, dict) and local:
+                    await _store_reply(self.graph, thread_id, payload, local)
+                    yield _event("done", {"answer": local}, chosen, thread_id)
+                    return
+                # אותה שאלה בשיחה הזו חוזרת בלי מודל. כרטיס פתוח מוצג שוב
+                saved = await _session_reply(self.graph, thread_id, _message_of(payload), lang)
+                if isinstance(payload, dict) and saved:
+                    yield _event("step", {"node": "session", "label": t("step.session", lang)}, chosen, thread_id)
+                    if "interrupt" in saved:
+                        public = public_interrupt(saved["interrupt"], thread_id, chosen)
+                        paused = str(public.get("type") or "")
+                        yield _event("interrupt", public, chosen, thread_id)
+                        return
+                    await _store_reply(self.graph, thread_id, payload, str(saved.get("answer") or ""))
+                    yield _event("done", {"answer": str(saved.get("answer") or "")}, chosen, thread_id)
+                    return
+                interrupted = False
+                try:
+                    async for item in self.graph.astream(
+                        payload, _config(thread_id), stream_mode=["updates", "custom"]
+                    ):
+                        mode, update = _stream_part(item)
+                        if mode == "custom":
+                            if isinstance(update, dict) and update.get("type") == "step":
+                                node_name = str(update.get("node") or "")
+                                nodes.append(node_name)
+                                yield _event(
+                                    "step",
+                                    {"node": node_name, "label": _step_label(node_name, lang)},
+                                    chosen,
+                                    thread_id,
+                                )
+                                continue
+                            # משרות שהגיעו לפני שהחיפוש השני נגמר. הציון מגיע אחר כך בכרטיס
+                            if isinstance(update, dict) and update.get("type") == "jobs":
+                                yield _event(
+                                    "jobs", {"jobs": update.get("jobs") or [], "preview": True}, chosen, thread_id
+                                )
+                            continue
+                        if not isinstance(update, dict):
+                            continue
+                        for node, value in update.items():
+                            if node == "__interrupt__":
+                                raw = _interrupt_value(value)
+                                public = public_interrupt(raw, thread_id, chosen)
+                                paused = str(public.get("type") or "")
+                                yield _event("interrupt", public, chosen, thread_id)
+                                interrupted = True
+                                break
+                            nodes.append(node)
                             yield _event(
                                 "step",
-                                {"node": node_name, "label": _step_label(node_name, lang)},
+                                {"node": node, "label": _step_label(node, lang)},
                                 chosen,
                                 thread_id,
                             )
-                            continue
-                        # משרות שהגיעו לפני שהחיפוש השני נגמר. הציון מגיע אחר כך בכרטיס
-                        if isinstance(update, dict) and update.get("type") == "jobs":
-                            yield _event("jobs", {"jobs": update.get("jobs") or [], "preview": True}, chosen, thread_id)
-                        continue
-                    if not isinstance(update, dict):
-                        continue
-                    for node, value in update.items():
-                        if node == "__interrupt__":
-                            raw = _interrupt_value(value)
-                            public = public_interrupt(raw, thread_id, chosen)
-                            paused = str(public.get("type") or "")
-                            yield _event("interrupt", public, chosen, thread_id)
-                            interrupted = True
+                            for evidence_id in _evidence_ids(value):
+                                yield _event("citation", {"evidence_id": evidence_id}, chosen, thread_id)
+                            answer = _answer_of(value)
+                            if answer:
+                                yield _event("token", {"text": answer}, chosen, thread_id)
+                        if interrupted:
                             break
-                        nodes.append(node)
-                        yield _event(
-                            "step",
-                            {"node": node, "label": _step_label(node, lang)},
-                            chosen,
-                            thread_id,
-                        )
-                        for evidence_id in _evidence_ids(value):
-                            yield _event("citation", {"evidence_id": evidence_id}, chosen, thread_id)
-                        answer = _answer_of(value)
-                        if answer:
-                            yield _event("token", {"text": answer}, chosen, thread_id)
-                    if interrupted:
-                        break
-            except Exception as exc:
-                # רק שם הסוג. גוף ההודעה וכתובת בסיס לא נכתבים
-                error_name = type(exc).__name__
-                logger.warning("stream failed type=%s", error_name)
-                yield _event(
-                    "error",
-                    {"code": "internal_error", "message": t("error.internal", lang)},
-                    chosen,
-                    thread_id,
-                )
-                return
-            snapshot = await self.graph.aget_state(_config(thread_id))
-            # לפעמים העצירה נשמרת בצ'קפוינט בלי אירוע updates. בודקים גם שם
-            if not interrupted and snapshot.interrupts:
-                raw = _interrupt_value(snapshot.interrupts)
-                public = public_interrupt(raw, thread_id, chosen)
-                paused = str(public.get("type") or "")
-                yield _event("interrupt", public, chosen, thread_id)
-                return
-            if interrupted:
-                return
-            answer = str((snapshot.values or {}).get("answer") or "")
-            yield _event("done", {"answer": answer}, chosen, thread_id)
-        finally:
-            end_request(request_clock)
-            await self._write_run(chosen, thread_id, nodes, paused, error_name, before, payload)
-            await self._remember(thread_id, payload)
-            await self._account(thread_id)
+                except Exception as exc:
+                    # רק שם הסוג. גוף ההודעה וכתובת בסיס לא נכתבים
+                    error_name = type(exc).__name__
+                    logger.warning("stream failed type=%s", error_name)
+                    yield _event(
+                        "error",
+                        {"code": "internal_error", "message": t("error.internal", lang)},
+                        chosen,
+                        thread_id,
+                    )
+                    return
+                snapshot = await self.graph.aget_state(_config(thread_id))
+                # לפעמים העצירה נשמרת בצ'קפוינט בלי אירוע updates. בודקים גם שם
+                if not interrupted and snapshot.interrupts:
+                    raw = _interrupt_value(snapshot.interrupts)
+                    public = public_interrupt(raw, thread_id, chosen)
+                    paused = str(public.get("type") or "")
+                    yield _event("interrupt", public, chosen, thread_id)
+                    return
+                if interrupted:
+                    return
+                answer = str((snapshot.values or {}).get("answer") or "")
+                yield _event("done", {"answer": answer}, chosen, thread_id)
+            finally:
+                end_request(request_clock)
+                await self._write_run(chosen, thread_id, nodes, paused, error_name, before, payload)
+                await self._remember(thread_id, payload)
+                await self._account(thread_id)
 
     async def _write_run(
         self,
@@ -421,7 +496,16 @@ class JobPilotService:
         facts = facts_from_state(profile_id, thread_id, values)
         # אילוץ חיפוש נשמר כהעדפה, כדי שהתור הבא לא יבקש אותו שוב
         if is_constraint(user_text):
-            facts.append(MemoryFact(profile_id, "search_constraint", "preference", clip(user_text), thread_id))
+            facts.append(
+                MemoryFact(
+                    profile_id,
+                    "search_constraint",
+                    "preference",
+                    clip(user_text),
+                    thread_id,
+                    domain="search",
+                )
+            )
         if not user_text and not answer and not facts:
             return
         self._memory.remember_turn(
@@ -494,6 +578,11 @@ class JobPilotService:
 
     async def state(self, thread_id: str) -> dict[str, Any]:
         """Where the thread stands. Reading does not call a model."""
+        async with self._locks.hold(thread_id):
+            return await self._state_locked(thread_id)
+
+    async def _state_locked(self, thread_id: str) -> dict[str, Any]:
+        """Read one thread while the caller already holds its lock."""
         snapshot = await self._require(thread_id)
         values = snapshot.values or {}
         pending = None
@@ -525,8 +614,43 @@ class JobPilotService:
         """Long-term lines for one user. An empty store returns no items."""
         chosen = resolve_profile_id(profile_id, self.settings.profile_id)
         if self._memory is None:
-            return {"profile_id": chosen, "items": []}
-        return {"profile_id": chosen, "items": self._memory.recall("", chosen).lines}
+            return {"profile_id": chosen, "items": [], "facts": [], "conflicts": []}
+        recalled = self._memory.recall("", chosen)
+        rows = getattr(self._memory, "fact_rows", None)
+        conflicts = getattr(self._memory, "conflict_rows", None)
+        facts = rows(chosen) if callable(rows) else []
+        open_conflicts = conflicts(chosen) if callable(conflicts) else []
+        items = [split_line(line) for line in recalled.lines]
+        return {
+            "profile_id": chosen,
+            "items": items,
+            "facts": facts,
+            "conflicts": open_conflicts,
+        }
+
+    def edit_memory(self, memory_key: str, content: str, profile_id: str | None = None) -> dict[str, object]:
+        """Replace one remembered item. The graph write path is unchanged."""
+        chosen = resolve_profile_id(profile_id, self.settings.profile_id)
+        editor = getattr(self._memory, "edit_fact", None)
+        if self._memory is None or not callable(editor) or not editor(chosen, memory_key, content):
+            raise MemoryNotFoundError()
+        return {"memory_key": memory_key, "content": content}
+
+    def delete_memory_item(self, memory_key: str, profile_id: str | None = None) -> dict[str, object]:
+        """Remove one remembered item."""
+        chosen = resolve_profile_id(profile_id, self.settings.profile_id)
+        remover = getattr(self._memory, "remove_fact", None)
+        if self._memory is None or not callable(remover) or not remover(chosen, memory_key):
+            raise MemoryNotFoundError()
+        return {"memory_key": memory_key, "deleted": True}
+
+    def settle_memory_conflict(self, memory_key: str, accept: bool, profile_id: str | None = None) -> dict[str, object]:
+        """Keep the old fact or accept the new one."""
+        chosen = resolve_profile_id(profile_id, self.settings.profile_id)
+        settler = getattr(self._memory, "settle_conflict", None)
+        if self._memory is None or not callable(settler) or not settler(chosen, memory_key, accept):
+            raise MemoryNotFoundError()
+        return {"memory_key": memory_key, "accepted": accept}
 
     def threads_view(self, profile_id: str | None = None) -> dict[str, object]:
         """Saved chats for one profile. A store without a list returns none."""
@@ -535,6 +659,78 @@ class JobPilotService:
         if self._memory is None or lister is None:
             return {"profile_id": chosen, "threads": []}
         return {"profile_id": chosen, "threads": lister(chosen)}
+
+    async def threads_with_pending(self, profile_id: str | None = None) -> dict[str, object]:
+        """Saved chats plus a pending card type when the thread is waiting."""
+        view = self.threads_view(profile_id)
+        threads = []
+        listed = view.get("threads")
+        rows = listed if isinstance(listed, list) else []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            item = dict(row)
+            item["pending"] = await self._pending_type(str(item.get("thread_id") or ""))
+            threads.append(item)
+        return {"profile_id": view.get("profile_id"), "threads": threads}
+
+    async def inbox_view(self, profile_id: str | None = None) -> dict[str, object]:
+        """Paused cards, stale applications, and routine proposals. This does not call a model."""
+        chosen = resolve_profile_id(profile_id, self.settings.profile_id)
+        waiting: list[dict[str, object]] = []
+        listed = self.threads_view(chosen).get("threads")
+        rows = listed if isinstance(listed, list) else []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            thread_id = str(row.get("thread_id") or "")
+            pending = await self._pending_card(thread_id)
+            if pending is None:
+                continue
+            waiting.append(
+                {
+                    "thread_id": thread_id,
+                    "title": str(row.get("title") or ""),
+                    "pending": pending,
+                }
+            )
+        stale = _stale_applications(self.applications_view().get("applications") or [])
+        proposals = self._proposal_rows(chosen)
+        return {
+            "profile_id": chosen,
+            "waiting": waiting,
+            "stale_applications": stale,
+            "proposals": proposals,
+        }
+
+    def _proposal_rows(self, profile_id: str) -> list[dict[str, object]]:
+        """Routine cards for this profile. A database miss returns none."""
+        try:
+            return self._list_inbox(profile_id)
+        except Exception as exc:
+            logger.warning("inbox read failed type=%s", type(exc).__name__)
+            return []
+
+    async def _pending_type(self, thread_id: str) -> str:
+        """The interrupt type, or an empty string."""
+        card = await self._pending_card(thread_id)
+        if not card:
+            return ""
+        return str(card.get("type") or "")
+
+    async def _pending_card(self, thread_id: str) -> dict[str, Any] | None:
+        """The public card for a paused thread. A missing checkpoint is not an error here."""
+        if not thread_id:
+            return None
+        try:
+            snapshot = await self.graph.aget_state(_config(thread_id))
+        except Exception:
+            return None
+        if not snapshot.interrupts:
+            return None
+        raw = _interrupt_value(snapshot.interrupts)
+        values = snapshot.values or {}
+        return public_interrupt(raw, thread_id, str(values.get("run_id") or ""))
 
     def usage_view(self, profile_id: str | None = None) -> dict[str, object]:
         """Cost, model calls, and finished runs for one user."""
@@ -552,6 +748,30 @@ class JobPilotService:
     def audit(self) -> list[dict[str, object]]:
         """Recent write outcomes. The reader is injected in tests."""
         return self._audit_rows()
+
+    def applications_view(self) -> dict[str, object]:
+        """Tracked applications. A database miss returns an empty list."""
+        try:
+            rows = self._list_apps()
+        except Exception as exc:
+            logger.warning("tracker read failed type=%s", type(exc).__name__)
+            rows = []
+        return {"applications": rows}
+
+    def update_application(self, job_id: str, status: str) -> dict[str, object]:
+        """Change one tracker status. Creation stays on the approved write path."""
+        if status not in ALLOWED_STATUSES:
+            raise InvalidStatusError()
+        try:
+            row = self._update_app(job_id, status)
+        except ValueError as exc:
+            raise InvalidStatusError() from exc
+        except Exception as exc:
+            logger.warning("tracker update failed type=%s", type(exc).__name__)
+            raise ApplicationNotFoundError() from None
+        if row is None:
+            raise ApplicationNotFoundError()
+        return row
 
     def wipe(self) -> dict[str, int]:
         """Delete the profile bank and the tracker rows."""
@@ -601,11 +821,54 @@ def public_interrupt(raw: dict[str, Any], thread_id: str, run_id: str) -> dict[s
     }
     if raw.get("type") == "select_job":
         card["jobs"] = raw.get("jobs") or []
+        if raw.get("question"):
+            card["question"] = raw.get("question")
     if raw.get("type") == "clarify":
         card["question"] = raw.get("question")
     if raw.get("type") == "escalate":
         card["issues"] = raw.get("issues") or []
     return card
+
+
+_STALE_DAYS = 7
+_STALE_STATUSES = frozenset({"shortlisted", "draft_created", "applied_manually"})
+
+
+def split_line(line: str) -> str:
+    """The UI line without the domain prefix."""
+    _domain, bare = split_memory_line(line)
+    return bare or line
+
+
+def _stale_applications(rows: object) -> list[dict[str, object]]:
+    """Tracker rows that have not moved for a week and still need a follow-up."""
+    if not isinstance(rows, list):
+        return []
+    stale: list[dict[str, object]] = []
+    cutoff = datetime.now(UTC) - timedelta(days=_STALE_DAYS)
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("status") or "") not in _STALE_STATUSES:
+            continue
+        stamp = _parse_stamp(str(row.get("updated_at") or ""))
+        if stamp is None or stamp > cutoff:
+            continue
+        stale.append(dict(row))
+    return stale
+
+
+def _parse_stamp(value: str) -> datetime | None:
+    """An ISO timestamp, or None when the row has no usable time."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed
 
 
 def _config(thread_id: str) -> dict[str, Any]:
@@ -792,12 +1055,34 @@ def _read_audit(settings: Settings) -> list[dict[str, object]]:
         return list_audit(conn)
 
 
+def _read_applications(settings: Settings) -> list[dict[str, object]]:
+    """Live tracker rows. Tests replace this callable."""
+    with connection(settings.database_url) as conn:
+        apply_schema(conn)
+        return list_applications(conn)
+
+
+def _read_proposals(settings: Settings, profile_id: str) -> list[dict[str, object]]:
+    """Live inbox proposals. Tests replace this callable."""
+    with connection(settings.database_url) as conn:
+        apply_schema(conn)
+        return list_proposals(conn, profile_id)
+
+
+def _update_application(settings: Settings, job_id: str, status: str) -> dict[str, object] | None:
+    """Live status change. Tests replace this callable."""
+    with connection(settings.database_url) as conn:
+        apply_schema(conn)
+        return update_application_status(conn, job_id, status)
+
+
 def _wipe(settings: Settings) -> dict[str, int]:
     """Drop profile chunks, tracker rows, and stored memory. Job postings stay."""
     chroma_deleted = delete_documents(settings)
     with connection(settings.database_url) as conn:
         apply_schema(conn)
         tracker_deleted = delete_applications(conn)
+        delete_proposals(conn)
         removed = delete_memory(conn)
         removed.update(delete_usage(conn))
     return {"chroma_deleted": chroma_deleted, "tracker_deleted": tracker_deleted, **removed}

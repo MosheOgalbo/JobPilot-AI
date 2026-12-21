@@ -55,7 +55,8 @@ def test_the_first_card_is_a_selection_and_a_stray_line_is_not() -> None:
     assert ordinal_job_id("ומה לגבי הראשונה?", cards) == "1001"
     assert decision_for_card("the first one", card) == {"type": "select", "job_id": "1001"}
     assert decision_for_card("Northwind", card) == {"type": "select", "job_id": "1001"}
-    assert decision_for_card("only in haifa", card) == {"type": "cancel", "refine": True}
-    assert decision_for_card("another", card) == {"type": "cancel", "refine": True}
+    assert decision_for_card("only in haifa", card) is None
+    assert decision_for_card("another", card) is None
+    assert decision_for_card("new search", card) == {"type": "cancel", "refine": True}
     assert decision_for_card("approve the draft", {"type": "approve_draft"}) == {"type": "approve"}
-    assert decision_for_card("approve the draft", card) == {"type": "cancel", "refine": True}
+    assert decision_for_card("approve the draft", card) is None

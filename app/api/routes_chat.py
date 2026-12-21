@@ -29,7 +29,14 @@ async def chat(
     service: Annotated[JobPilotService, Depends(get_service)],
 ) -> AsyncIterator[ServerSentEvent]:
     """Start or continue a thread and stream its steps."""
-    if start.resume_decision is not None:
+    if start.reshow_select:
+        events = service.reshow_select(
+            start.thread_id,
+            lang=start.lang,
+            run_id=start.run_id,
+            message=start.body.message,
+        )
+    elif start.resume_decision is not None:
         events = service.stream(
             service.resume_payload(start.resume_decision, start.body.message),
             start.thread_id,
@@ -37,8 +44,9 @@ async def chat(
             run_id=start.run_id,
         )
     else:
+        spoken = start.search_text or start.body.message
         events = service.stream(
-            service.chat_payload(start.body.message, start.thread_id, start.run_id, start.lang, start.profile_id),
+            service.chat_payload(spoken, start.thread_id, start.run_id, start.lang, start.profile_id),
             start.thread_id,
             lang=start.lang,
             run_id=start.run_id,

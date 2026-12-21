@@ -36,6 +36,7 @@ def settings(**overrides: Any) -> Settings:
         "intent_confidence_threshold": 0.7,
         "max_rewrites": 2,
         "answer_review_enabled": False,
+        "answer_review_plain_chat": False,
         "max_answer_reviews": 1,
         "jobs_source": "fixtures",
         "record_runs": False,

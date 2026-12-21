@@ -56,6 +56,42 @@ export type SavedThread = {
   thread_id: string;
   title: string;
   updated_at: string;
+  pending?: string;
+};
+
+export type InboxItem = {
+  thread_id: string;
+  title: string;
+  pending?: Pending | null;
+};
+
+export type InboxProposal = {
+  proposal_key: string;
+  kind: string;
+  job_id: string;
+  company: string;
+  title: string;
+  summary: string;
+  draft_trigger?: boolean;
+};
+
+export type Inbox = {
+  waiting: InboxItem[];
+  stale_applications: ApplicationRow[];
+  proposals: InboxProposal[];
+};
+
+export type MemoryFactRow = {
+  memory_key: string;
+  kind: string;
+  content: string;
+  domain?: string;
+};
+
+export type MemoryConflict = {
+  memory_key: string;
+  old_content: string;
+  new_content: string;
 };
 
 export type ThreadList = {
@@ -67,6 +103,15 @@ export type Usage = {
   cost_usd: number;
   model_calls: number;
   run_count: number;
+};
+
+export type ApplicationRow = {
+  job_id: string;
+  company: string;
+  title: string;
+  status: string;
+  draft_ref?: string | null;
+  updated_at?: string;
 };
 
 export type StreamEvent = { event: string; data: Record<string, unknown> };

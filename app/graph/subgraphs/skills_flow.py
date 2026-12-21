@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
@@ -21,7 +22,8 @@ def build_skills_flow() -> CompiledStateGraph[Any, Any, Any, Any]:
     graph.add_node("skill_planner", skill_planner)
     graph.add_edge(START, "skill_planner")
     graph.add_edge("skill_planner", END)
-    return graph.compile()
+    # צומת מקבילי קורא לתת-הגרף ישירות, ולכן הוא צריך checkpointer משלו
+    return graph.compile(checkpointer=InMemorySaver())
 
 
 def skill_planner(state: JobPilotState) -> dict[str, Any]:

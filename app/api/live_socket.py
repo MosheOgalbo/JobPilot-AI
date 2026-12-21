@@ -78,6 +78,14 @@ async def handle_chat(server: Any, fastapi_app: Any, sid: str, data: dict[str, A
     except JobPilotError as exc:
         await _emit_error(server, sid, exc, lang)
         return
+    # רשימת משרות פתוחה מוצגת שוב בלי להריץ את הגרף מחדש
+    if isinstance(payload, dict) and payload.get("reshow"):
+        await _relay(
+            server,
+            sid,
+            service.reshow_select(thread_id, lang=lang, run_id=run_id, message=body.message),
+        )
+        return
     await _relay(server, sid, service.stream(payload, thread_id, lang=lang, run_id=run_id))
 
 
@@ -120,11 +128,14 @@ async def _chat_payload(
     """New search, a spoken answer, or a refine that closes the open card."""
     paused = body.thread_id or ""
     spoken = await service.spoken_resume(paused, body.message) if paused else None
+    if spoken is not None and spoken.get("type") == "reshow":
+        return paused, {"reshow": True}
     if spoken is not None and spoken.get("refine"):
         await service.release_paused(paused)
-        return paused, service.chat_payload(body.message, paused, run_id, lang, profile)
+        search = str(spoken.get("search") or body.message)
+        return paused, service.chat_payload(search, paused, run_id, lang, profile)
     if spoken is not None:
-        decision = {key: value for key, value in spoken.items() if key != "refine"}
+        decision = {key: value for key, value in spoken.items() if key not in {"refine", "search"}}
         return paused, service.resume_payload(decision, body.message)
     thread_id = await service.prepare_chat(body.thread_id)
     return thread_id, service.chat_payload(body.message, thread_id, run_id, lang, profile)

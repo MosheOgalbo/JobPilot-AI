@@ -42,13 +42,47 @@ def insert_application(conn: Connection, row: Application) -> bool:
     return result.rowcount == 1
 
 
+ALLOWED_STATUSES = frozenset({"shortlisted", "draft_created", "applied_manually", "interview", "rejected", "offer"})
+
+
+def update_application_status(conn: Connection, job_id: str, status: str) -> dict[str, object] | None:
+    """Change the status of an existing row. Creation stays idempotent and untouched."""
+    if status not in ALLOWED_STATUSES:
+        raise ValueError("tracker status is not allowed")
+    # עדכון לפי משרה. השורה הראשונה עם המזהה הזה היא המעקב של הפיילוט
+    row = (
+        conn.execute(
+            text(
+                """
+                UPDATE applications
+                SET status = :status, updated_at = now()
+                WHERE id = (
+                    SELECT id FROM applications WHERE job_id = :job_id ORDER BY id LIMIT 1
+                )
+                RETURNING job_id, company, title, status, draft_ref, idempotency_key, updated_at
+                """
+            ),
+            {"job_id": job_id, "status": status},
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        return None
+    payload = dict(row)
+    stamp = payload.get("updated_at")
+    if stamp is not None and hasattr(stamp, "isoformat"):
+        payload["updated_at"] = stamp.isoformat()
+    return payload
+
+
 def list_applications(conn: Connection) -> list[dict[str, object]]:
     """Return tracker rows in insert order. The text is already free of secrets."""
     rows = (
         conn.execute(
             text(
                 """
-                SELECT job_id, company, title, status, draft_ref
+                SELECT job_id, company, title, status, draft_ref, idempotency_key, updated_at
                 FROM applications
                 ORDER BY id
                 """
@@ -57,7 +91,14 @@ def list_applications(conn: Connection) -> list[dict[str, object]]:
         .mappings()
         .all()
     )
-    return [dict(row) for row in rows]
+    listed: list[dict[str, object]] = []
+    for row in rows:
+        payload = dict(row)
+        stamp = payload.get("updated_at")
+        if stamp is not None and hasattr(stamp, "isoformat"):
+            payload["updated_at"] = stamp.isoformat()
+        listed.append(payload)
+    return listed
 
 
 def delete_applications(conn: Connection) -> int:

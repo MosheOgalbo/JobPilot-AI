@@ -7,8 +7,10 @@ from langchain_core.messages import AIMessage, HumanMessage
 from app.db.memory import (
     Recalled,
     combine_profile_memory,
+    fact_conflicts,
     facts_from_state,
     fold_summary,
+    memory_for_prompt,
     memory_preface,
     session_from_messages,
     thread_title,
@@ -28,6 +30,7 @@ def test_summary_redacts_email_and_skips_a_repeated_line() -> None:
     assert "person@" not in second
     assert second.count("user:") == 1
     assert "assistant: ready" in second
+    assert second.startswith("Turns:")
 
 
 def test_earlier_turns_stay_out_of_the_current_request() -> None:
@@ -54,6 +57,7 @@ def test_a_weak_intent_is_not_a_long_term_fact() -> None:
     )
     assert [item.memory_key for item in vague] == ["language"]
     assert {item.memory_key for item in sure} == {"language", "last_intent", "selected_job", "last_write"}
+    assert {item.domain for item in sure} == {"profile", "search", "applications"}
 
 
 def test_thread_title_uses_the_first_user_line() -> None:
@@ -110,14 +114,28 @@ def test_memory_is_a_user_turn_and_does_not_change_the_request() -> None:
 
 
 def test_another_chat_of_the_same_profile_is_recalled() -> None:
-    """A new thread still sees the summary and the facts stored on the profile."""
+    """Facts stay on the profile. Another chat's summary is not injected."""
     recalled = combine_profile_memory(
         "",
         ["user: the gap was Kubernetes"],
-        ["fact last_intent=skills"],
+        ["search fact last_intent=skills"],
     )
-    assert "Kubernetes" in recalled.session_summary
-    assert recalled.lines == ["fact last_intent=skills"]
+    assert "Kubernetes" not in recalled.session_summary
+    assert recalled.lines == ["search fact last_intent=skills"]
+
+
+def test_each_prompt_sees_only_its_memory_domains() -> None:
+    """A skill planner does not receive the chosen opening. The writer does."""
+    lines = [
+        "profile preference language=he",
+        "search fact last_intent=apply",
+        "applications fact selected_job=1001 Northwind",
+    ]
+    assert memory_for_prompt(lines, "skill_planner") == ["preference language=he"]
+    assert "selected_job=1001 Northwind" in " ".join(memory_for_prompt(lines, "writer"))
+    assert "last_intent=apply" not in " ".join(memory_for_prompt(lines, "writer"))
+    assert fact_conflicts("1001 Northwind", "1002 Contoso")
+    assert not fact_conflicts("he", "he")
 
 
 class _Store:

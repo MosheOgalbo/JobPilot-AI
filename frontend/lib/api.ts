@@ -1,5 +1,5 @@
 import { liveStream } from "./live";
-import type { AuditRow, Catalog, Decision, Lang, StreamEvent, ThreadList, ThreadState, Usage } from "./types";
+import type { ApplicationRow, AuditRow, Catalog, Decision, Inbox, Lang, MemoryConflict, MemoryFactRow, StreamEvent, ThreadList, ThreadState, Usage } from "./types";
 
 function headers(userId: string, apiKey: string, lang: Lang): Headers {
   const value = new Headers({ "accept-language": lang, "x-jobpilot-user": userId });
@@ -44,11 +44,56 @@ export async function getThread(threadId: string, userId: string, apiKey: string
   return (await response.json()) as ThreadState;
 }
 
-export async function getMemory(userId: string, apiKey: string): Promise<string[]> {
+export async function getMemory(userId: string, apiKey: string): Promise<{ items: string[]; facts: MemoryFactRow[]; conflicts: MemoryConflict[] }> {
   const response = await fetch("/api/memory", { headers: headers(userId, apiKey, "he") });
-  if (!response.ok) return [];
-  const body = (await response.json()) as { items?: string[] };
-  return body.items || [];
+  if (!response.ok) return { items: [], facts: [], conflicts: [] };
+  const body = (await response.json()) as { items?: string[]; facts?: MemoryFactRow[]; conflicts?: MemoryConflict[] };
+  return { items: body.items || [], facts: body.facts || [], conflicts: body.conflicts || [] };
+}
+
+export async function getInbox(userId: string, apiKey: string): Promise<Inbox> {
+  const response = await fetch("/api/inbox", { headers: headers(userId, apiKey, "he") });
+  if (!response.ok) return { waiting: [], stale_applications: [], proposals: [] };
+  const body = (await response.json()) as Partial<Inbox>;
+  return {
+    waiting: body.waiting || [],
+    stale_applications: body.stale_applications || [],
+    proposals: body.proposals || [],
+  };
+}
+
+export async function patchMemory(userId: string, apiKey: string, memoryKey: string, content: string): Promise<boolean> {
+  const response = await fetch(`/api/memory/${encodeURIComponent(memoryKey)}`, {
+    method: "PATCH",
+    headers: (() => {
+      const value = headers(userId, apiKey, "he");
+      value.set("content-type", "application/json");
+      return value;
+    })(),
+    body: JSON.stringify({ content }),
+  });
+  return response.ok;
+}
+
+export async function deleteMemory(userId: string, apiKey: string, memoryKey: string): Promise<boolean> {
+  const response = await fetch(`/api/memory/${encodeURIComponent(memoryKey)}`, {
+    method: "DELETE",
+    headers: headers(userId, apiKey, "he"),
+  });
+  return response.ok;
+}
+
+export async function settleMemory(userId: string, apiKey: string, memoryKey: string, accept: boolean): Promise<boolean> {
+  const response = await fetch(`/api/memory/${encodeURIComponent(memoryKey)}/conflict`, {
+    method: "POST",
+    headers: (() => {
+      const value = headers(userId, apiKey, "he");
+      value.set("content-type", "application/json");
+      return value;
+    })(),
+    body: JSON.stringify({ accept }),
+  });
+  return response.ok;
 }
 
 export async function getUsage(userId: string, apiKey: string): Promise<Usage> {
@@ -81,6 +126,26 @@ export async function uploadDocument(userId: string, apiKey: string, file: File)
   });
   const body = (await response.json()) as { filename?: string; message?: string };
   return { ...body, ok: response.ok };
+}
+
+export async function getApplications(userId: string, apiKey: string): Promise<ApplicationRow[]> {
+  const response = await fetch("/api/applications", { headers: headers(userId, apiKey, "he") });
+  if (!response.ok) return [];
+  const body = (await response.json()) as { applications?: ApplicationRow[] };
+  return body.applications || [];
+}
+
+export async function patchApplication(userId: string, apiKey: string, jobId: string, status: string): Promise<boolean> {
+  const response = await fetch(`/api/applications/${encodeURIComponent(jobId)}`, {
+    method: "PATCH",
+    headers: (() => {
+      const value = headers(userId, apiKey, "he");
+      value.set("content-type", "application/json");
+      return value;
+    })(),
+    body: JSON.stringify({ status }),
+  });
+  return response.ok;
 }
 
 export async function wipeProfile(userId: string, apiKey: string): Promise<boolean> {

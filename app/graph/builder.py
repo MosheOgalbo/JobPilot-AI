@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable
 from typing import Any
 
@@ -11,6 +12,7 @@ from langgraph.errors import GraphInterrupt
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
+from app.graph.bound import BoundGraph
 from app.graph.deps import GraphDeps
 from app.graph.nodes.chat import chat_turn
 from app.graph.nodes.common import bind_deps
@@ -50,7 +52,7 @@ _PEOPLE_KEYS = ("outreach", "approvals", "errors", "completed", "answer", "limit
 def build_graph(
     deps: GraphDeps,
     checkpointer: Any | None = None,
-) -> CompiledStateGraph[Any, Any, Any, Any]:
+) -> Any:
     """Supervisor, clarify, up to three flows, a composed reply, then one quality check."""
     bind_deps(deps)
     graph = StateGraph(JobPilotState)
@@ -59,9 +61,12 @@ def build_graph(
     graph.add_node("clarify", clarify)
     graph.add_node("chat", chat_turn)
     graph.add_node("apply_flow", _wrap(build_apply_flow(), _APPLY_KEYS, blank=("jobs", "job_fits")))
-    graph.add_node("skills_flow", _wrap(build_skills_flow(), _SKILL_KEYS, blank=("nlp_results",)))
-    graph.add_node("links_flow", _wrap(build_links_flow(), _LINK_KEYS, blank=("links",)))
+    skills_node = _wrap(build_skills_flow(), _SKILL_KEYS, blank=("nlp_results",))
+    links_node = _wrap(build_links_flow(), _LINK_KEYS, blank=("links",))
+    graph.add_node("skills_flow", skills_node)
+    graph.add_node("links_flow", links_node)
     graph.add_node("people_flow", _wrap(build_people_flow(), _PEOPLE_KEYS, blank=()))
+    graph.add_node("parallel_flows", _parallel(skills_node, links_node))
     graph.add_node("advance", advance)
     graph.add_node("compose", compose)
     graph.add_node("review", review)
@@ -69,11 +74,8 @@ def build_graph(
     graph.add_node("respond", respond)
     graph.add_conditional_edges(START, route_from_start, ["preprocess_hebrew", "supervisor"])
     graph.add_edge("preprocess_hebrew", "supervisor")
-    graph.add_conditional_edges(
-        "supervisor",
-        route_by_intent,
-        ["clarify", "chat", "apply_flow", "skills_flow", "links_flow", "people_flow", "respond"],
-    )
+    _NEXT = ["clarify", "chat", "apply_flow", "skills_flow", "links_flow", "people_flow", "parallel_flows", "respond"]
+    graph.add_conditional_edges("supervisor", route_by_intent, _NEXT)
     graph.add_edge("chat", "review")
     graph.add_edge("clarify", "supervisor")
     for name in ("apply_flow", "skills_flow", "links_flow", "people_flow"):
@@ -81,17 +83,84 @@ def build_graph(
     graph.add_conditional_edges(
         "advance",
         route_after_advance,
-        ["apply_flow", "skills_flow", "links_flow", "people_flow", "compose"],
+        ["apply_flow", "skills_flow", "links_flow", "people_flow", "parallel_flows", "compose"],
+    )
+    graph.add_conditional_edges(
+        "parallel_flows",
+        route_after_advance,
+        ["apply_flow", "skills_flow", "links_flow", "people_flow", "parallel_flows", "compose"],
     )
     graph.add_edge("compose", "review")
     graph.add_conditional_edges(
         "review",
         route_after_review,
-        ["respond", "rework", "apply_flow", "skills_flow", "links_flow", "people_flow"],
+        ["respond", "rework", "apply_flow", "skills_flow", "links_flow", "people_flow", "parallel_flows"],
     )
     graph.add_edge("rework", "review")
     graph.add_edge("respond", END)
-    return graph.compile(checkpointer=checkpointer or InMemorySaver())
+    # העטיפה קושרת את הפורטים בכל קריאה, גם אם נבנה גרף נוסף באותו תהליך
+    return BoundGraph(graph.compile(checkpointer=checkpointer or InMemorySaver()), deps)
+
+
+def _parallel(skills_node: Any, links_node: Any):
+    """Run skills and links together. Neither flow waits for a job pick."""
+
+    async def node(state: JobPilotState, config: RunnableConfig) -> dict[str, Any]:
+        plan = [name for name in (state.get("plan") or []) if name in {"skills", "links", "apply", "people"}]
+        pending = [name for name in (state.get("review_pending") or []) if name in {"skills", "links"}]
+        step = int(state.get("plan_step") or 0)
+        remaining = pending or plan[step:]
+        batch = [name for name in remaining if name in {"skills", "links"}]
+        # רק שני המסלולים העצמאיים רצים כאן. השאר ממשיכים אחר כך
+        runners = []
+        if "skills" in batch:
+            runners.append(skills_node(state, _child_config(config, "skills")))
+        if "links" in batch:
+            runners.append(links_node(state, _child_config(config, "links")))
+        results = await asyncio.gather(*runners) if runners else []
+        notes = [str(item).strip() for item in (state.get("flow_notes") or []) if str(item).strip()]
+        merged: dict[str, Any] = {"completed": ["parallel_flows"]}
+        start_calls = int(state.get("model_calls") or 0)
+        start_cost = float(state.get("cost_usd") or 0)
+        extra_calls = 0
+        extra_cost = 0.0
+        for result in results:
+            if not isinstance(result, dict):
+                continue
+            answer = str(result.get("answer") or "").strip()
+            if answer and answer not in notes:
+                notes.append(answer)
+            extra_calls += max(int(result.get("model_calls") or start_calls) - start_calls, 0)
+            extra_cost += max(float(result.get("cost_usd") or start_cost) - start_cost, 0)
+            for key, value in result.items():
+                if key in {"answer", "completed", "model_calls", "cost_usd", "flow_notes"}:
+                    continue
+                merged[key] = value
+        merged["flow_notes"] = notes
+        merged["plan_step"] = step + len(batch)
+        merged["model_calls"] = start_calls + extra_calls
+        merged["cost_usd"] = start_cost + extra_cost
+        if notes:
+            merged["answer"] = notes[-1]
+        if pending:
+            merged["review_pending"] = []
+        return merged
+
+    return node
+
+
+def _child_config(config: RunnableConfig, namespace: str) -> RunnableConfig:
+    """A separate checkpoint so two subgraphs do not overwrite each other."""
+    raw = dict(config.get("configurable") or {})
+    thread = str(raw.get("thread_id") or "thread")
+    # מפתחות ההורה גורמים ל-aget_state לקרוא את הצ'קפוינט של הגרף הראשי
+    configurable = {
+        key: value
+        for key, value in raw.items()
+        if not str(key).startswith("__pregel") and key not in {"checkpoint_map", "checkpoint_id", "checkpoint_ns"}
+    }
+    configurable["thread_id"] = f"{thread}:{namespace}"
+    return {"configurable": configurable}
 
 
 def _wrap(subgraph: CompiledStateGraph[Any, Any, Any, Any], keys: Iterable[str], *, blank: tuple[str, ...]):

@@ -28,6 +28,18 @@ def test_a_named_follow_up_still_sees_the_previous_turn() -> None:
     assert "הנה שלוש משרות" in text
 
 
+def test_plain_chat_skips_the_closing_review() -> None:
+    """A chat turn with no flow does not spend a second model call on the checker."""
+    ports, _writers = deps_for(
+        intent("chat", reading="The user asked what this assistant can do."),
+        tool_call_message("ChatReply", text="I can look for a job."),
+        answer_review_enabled=True,
+    )
+    done = run(ports, "what can you do")[0]
+    assert done["answer"] == "I can look for a job."
+    assert done.get("review_round") in {None, 0}
+
+
 def test_a_weak_reply_is_sent_back_once() -> None:
     """The checker rejects a vague chat line. The repair replaces it, and a second pass stops."""
     ports, _writers = deps_for(
@@ -37,6 +49,7 @@ def test_a_weak_reply_is_sent_back_once() -> None:
         tool_call_message("ReworkReply", text="I can look for a job, check skill gaps, find links, or draft a note."),
         answer_review(ok=True),
         answer_review_enabled=True,
+        answer_review_plain_chat=True,
     )
     done = run(ports, "what can you do")[0]
     assert done["answer"] == "I can look for a job, check skill gaps, find links, or draft a note."
@@ -53,10 +66,25 @@ def test_a_second_failure_stops_instead_of_looping() -> None:
         tool_call_message("ReworkReply", text="I can look for a job."),
         answer_review(ok=False, note="Still thin."),
         answer_review_enabled=True,
+        answer_review_plain_chat=True,
     )
     done = run(ports, "what can you do")[0]
     assert done["answer"] == "I can look for a job."
     assert done["review_send_back"] is False
+
+
+def test_links_and_skills_run_together() -> None:
+    """Two independent flows finish in one step. Neither waits for a job pick."""
+    ports, writers = deps_for(
+        intent("links", follow_up="skills"),
+        tool_call_message("SkillGapPlan", est_hours=2, gaps=[]),
+    )
+    done = run(ports, "Find links and close the skill gap")[0]
+    assert done["plan"] == ["links", "skills"]
+    assert "parallel_flows" in (done.get("completed") or [])
+    assert "Search did not return links" in done["answer"]
+    assert "evidence bank already covers" in done["answer"]
+    assert writers["gmail_create_draft"].calls == []
 
 
 def test_a_missing_flow_runs_after_the_check() -> None:
@@ -72,6 +100,7 @@ def test_a_missing_flow_runs_after_the_check() -> None:
     assert "Search did not return links" in done["answer"]
     assert "evidence bank already covers" in done["answer"]
     assert done["plan"] == ["links", "skills"]
+    assert "parallel_flows" in (done.get("completed") or []) or done["plan_step"] == 2
 
 
 def test_context_lines_are_data_for_the_supervisor() -> None:
@@ -107,8 +136,8 @@ def test_cancel_does_not_start_the_follow_up() -> None:
     ports, writers = deps_for(intent("apply", follow_up="links"), fit())
     paused, done = run(ports, "Find a backend job and links", {"type": "cancel"})
     assert _card(paused)["type"] == "select_job"
-    assert done["answer"] == "Stopped. Nothing was saved."
-    assert "evidence bank" not in done["answer"]
+    # הקישורים לא מחכים לבחירת משרה. הביטול עדיין לא כותב טיוטה
+    assert "Stopped. Nothing was saved." in done["answer"]
     assert writers["gmail_create_draft"].calls == []
 
 

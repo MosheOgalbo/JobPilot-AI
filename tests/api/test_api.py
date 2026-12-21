@@ -71,9 +71,46 @@ def _client(
         wipe_profile=wipe,
         store_document=store_document,
         ready=ready or ReadyReport(database=True, checkpointer=True, mcp=True, model_config=True),
+        list_apps=lambda: [],
+        list_inbox=lambda _profile_id: [],
     )
     app = create_app(service=service, settings=chosen)
     return TestClient(app), writers, wiped
+
+
+def test_tracker_status_can_be_listed_and_updated() -> None:
+    """The UI can read applications and move one to interview. No model is called."""
+    ports, writers = deps_for(intent("apply"), fit(), draft(), critic(True))
+    graph = build_graph(ports)
+    rows = [{"job_id": "1001", "company": "Northwind", "title": "Backend engineer", "status": "draft_created"}]
+
+    def update(job_id: str, status: str) -> dict[str, object] | None:
+        for row in rows:
+            if row["job_id"] == job_id:
+                row["status"] = status
+                return dict(row)
+        return None
+
+    service = JobPilotService(
+        graph,
+        settings=settings(),
+        list_apps=lambda: [dict(row) for row in rows],
+        update_app=update,
+        ready=ReadyReport(database=True, checkpointer=True, mcp=True, model_config=True),
+    )
+    client = TestClient(create_app(service=service, settings=settings()))
+    with client:
+        listed = client.get("/api/applications")
+        changed = client.patch("/api/applications/1001", json={"status": "interview"})
+        missing = client.patch("/api/applications/nope", json={"status": "offer"})
+        bad = client.patch("/api/applications/1001", json={"status": "sent"})
+    assert listed.status_code == 200
+    assert listed.json()["applications"][0]["job_id"] == "1001"
+    assert changed.status_code == 200
+    assert changed.json()["status"] == "interview"
+    assert missing.status_code == 404
+    assert bad.status_code == 422
+    assert writers["gmail_create_draft"].calls == []
 
 
 def test_thread_list_names_the_caller_and_starts_empty() -> None:
@@ -81,8 +118,13 @@ def test_thread_list_names_the_caller_and_starts_empty() -> None:
     client, _writers, _wiped = _client()
     with client:
         listed = client.get("/api/threads", headers={"x-jobpilot-user": "user-a"})
+        inbox = client.get("/api/inbox", headers={"x-jobpilot-user": "user-a"})
     assert listed.status_code == 200
     assert listed.json() == {"profile_id": "user-a", "threads": []}
+    assert inbox.status_code == 200
+    assert inbox.json()["waiting"] == []
+    assert inbox.json()["stale_applications"] == []
+    assert inbox.json()["proposals"] == []
 
 
 def test_health_ready_and_security_headers() -> None:
@@ -175,6 +217,26 @@ def test_a_spoken_first_job_selects_and_approval_still_does_not_send() -> None:
         assert "not sent" in done["answer"].lower()
         assert len(writers["gmail_create_draft"].calls) == 1
         assert all("send" not in tool for tool in writers)
+
+
+def test_a_stray_line_keeps_the_open_job_list() -> None:
+    """A line that is not a pick asks whether to keep the list. The card stays open."""
+    client, _writers, _wiped = _client()
+    with client:
+        first = client.post("/api/chat", json={"message": "Find a backend job", "lang": "en"})
+        interrupt = next(data for name, data in parse_sse(first.text) if name == "interrupt")
+        thread_id = interrupt["thread_id"]
+        stray = client.post(
+            "/api/chat",
+            json={"message": "another", "thread_id": thread_id, "lang": "en"},
+        )
+        frames = parse_sse(stray.text)
+        card = next(data for name, data in frames if name == "interrupt")
+        assert stray.status_code == 200
+        assert card["type"] == "select_job"
+        assert "keep the current list" in str(card.get("question") or "").lower()
+        state = client.get(f"/api/threads/{thread_id}")
+        assert state.json()["pending"]["type"] == "select_job"
 
 
 def test_errors_follow_the_request_language() -> None:

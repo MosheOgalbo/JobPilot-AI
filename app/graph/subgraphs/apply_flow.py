@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -497,8 +498,8 @@ def _pair_blocking(
 
     # שני החיפושים עצמם רצים יחד. הקיר הוא הזמן של האיטי, לא סכום שניהם
     with ThreadPoolExecutor(max_workers=2) as pool:
-        rag = pool.submit(load_rag)
-        web = pool.submit(load_web)
+        rag = pool.submit(contextvars.copy_context().run, load_rag)
+        web = pool.submit(contextvars.copy_context().run, load_web)
         return list(rag.result()), list(web.result())
 
 
@@ -797,7 +798,9 @@ def _map_ordered(items: list[Any], fn: Any, workers: int) -> list[Any]:
     if workers <= 1 or len(items) <= 1:
         return [fn(item) for item in items]
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(fn, items))
+        # כל עובד מקבל את אותם פורטים של הקריאה. בלי זה ContextVar ריק בחוט
+        jobs = [pool.submit(contextvars.copy_context().run, fn, item) for item in items]
+        return [job.result() for job in jobs]
 
 
 def _tokens(text: str) -> set[str]:

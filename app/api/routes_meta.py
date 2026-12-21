@@ -55,13 +55,23 @@ def access(settings: Annotated[Settings, Depends(get_settings_dep)]) -> dict[str
 
 
 @private.get("/api/threads")
-def threads(
+async def threads(
     request: Request,
     service: Annotated[JobPilotService, Depends(get_service)],
     settings: Annotated[Settings, Depends(get_settings_dep)],
 ) -> dict[str, object]:
     """Chats for the caller. Another profile's rows are not included."""
-    return service.threads_view(request_profile(request, settings))
+    return await service.threads_with_pending(request_profile(request, settings))
+
+
+@private.get("/api/inbox")
+async def inbox(
+    request: Request,
+    service: Annotated[JobPilotService, Depends(get_service)],
+    settings: Annotated[Settings, Depends(get_settings_dep)],
+) -> dict[str, object]:
+    """Paused cards, stale applications, and routine proposals. This does not call a model."""
+    return await service.inbox_view(request_profile(request, settings))
 
 
 @private.get("/api/threads/{thread_id}")
@@ -83,6 +93,45 @@ def memory(
     return service.memory_view(request_profile(request, settings))
 
 
+@private.patch("/api/memory/{memory_key}")
+def edit_memory(
+    memory_key: str,
+    body: dict[str, str],
+    request: Request,
+    service: Annotated[JobPilotService, Depends(get_service)],
+    settings: Annotated[Settings, Depends(get_settings_dep)],
+) -> dict[str, object]:
+    """Replace one remembered item after the user edited it."""
+    return service.edit_memory(memory_key, str(body.get("content") or ""), request_profile(request, settings))
+
+
+@private.delete("/api/memory/{memory_key}")
+def delete_memory_item(
+    memory_key: str,
+    request: Request,
+    service: Annotated[JobPilotService, Depends(get_service)],
+    settings: Annotated[Settings, Depends(get_settings_dep)],
+) -> dict[str, object]:
+    """Remove one remembered item."""
+    return service.delete_memory_item(memory_key, request_profile(request, settings))
+
+
+@private.post("/api/memory/{memory_key}/conflict")
+def settle_conflict(
+    memory_key: str,
+    body: dict[str, object],
+    request: Request,
+    service: Annotated[JobPilotService, Depends(get_service)],
+    settings: Annotated[Settings, Depends(get_settings_dep)],
+) -> dict[str, object]:
+    """Accept or reject a conflicting value. The stored fact stays until this call."""
+    return service.settle_memory_conflict(
+        memory_key,
+        bool(body.get("accept")),
+        request_profile(request, settings),
+    )
+
+
 @private.get("/api/usage")
 def usage(
     request: Request,
@@ -97,6 +146,22 @@ def usage(
 def audit(service: Annotated[JobPilotService, Depends(get_service)]) -> dict[str, object]:
     """Recent write outcomes. Row details stay in the database."""
     return {"rows": service.audit()}
+
+
+@private.get("/api/applications")
+def applications(service: Annotated[JobPilotService, Depends(get_service)]) -> dict[str, object]:
+    """Tracked applications. This does not call a model."""
+    return service.applications_view()
+
+
+@private.patch("/api/applications/{job_id}")
+def update_application(
+    job_id: str,
+    body: dict[str, str],
+    service: Annotated[JobPilotService, Depends(get_service)],
+) -> dict[str, object]:
+    """Change one tracker status. The graph write path is unchanged."""
+    return service.update_application(job_id, str(body.get("status") or ""))
 
 
 @private.delete("/api/profile/data")

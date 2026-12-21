@@ -121,6 +121,8 @@ class Settings(BaseSettings):
     max_rewrites: int = Field(default=2, ge=0)
     # בודק הסגירה רץ על התשובה המוכנה. כיבוי משאיר את החיבור כמו שהוא
     answer_review_enabled: bool = True
+    # שיחת chat בלי מסלול ובלי כלים לא עוברת בודק, אלא אם הדגל הזה דלוק
+    answer_review_plain_chat: bool = False
     # כמה פעמים מותר להחזיר תשובה חלשה. 1 הוא תיקון אחד, ואז עוצרים
     max_answer_reviews: int = Field(default=1, ge=0)
 
@@ -186,6 +188,10 @@ class Settings(BaseSettings):
 
     record_runs: bool = True
     runs_dir: str = "./data/runtime/runs"
+
+    # כבוי כברירת מחדל כדי שבדיקות והדגמה לא יריצו סריקה מאחורי הגב
+    routines_enabled: bool = False
+    routines_stale_days: int = Field(default=7, gt=0)
 
     @model_validator(mode="after")
     def _chunk_overlap_fits(self) -> Self:

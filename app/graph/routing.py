@@ -9,6 +9,8 @@ from app.i18n.language import detect_language
 from app.schemas.intent import Intent
 
 _FLOWS = frozenset({"apply", "skills", "links", "people"})
+_INDEPENDENT = frozenset({"skills", "links"})
+_HITL = frozenset({"apply", "people"})
 
 
 _MAX_PLAN = 3
@@ -33,6 +35,44 @@ def build_plan(intent: Intent) -> list[str]:
     return plan[:_MAX_PLAN]
 
 
+def order_plan(plan: list[str], *, has_fits: bool = False) -> list[str]:
+    """Independent flows first, then flows that pause for a decision.
+
+    Skills wait for apply when this turn has no fits yet, because the gap uses those fits.
+    Links do not need a picked opening, so they run before the interrupt.
+    """
+    names = [name for name in plan if name in _FLOWS]
+    links = [name for name in names if name == "links"]
+    apply_planned = "apply" in names
+    skills_early = [name for name in names if name == "skills" and (has_fits or not apply_planned)]
+    hitl = [name for name in names if name in _HITL]
+    skills_late = [name for name in names if name == "skills" and name not in skills_early]
+    return [*links, *skills_early, *hitl, *skills_late]
+
+
+def next_flow_node(state: JobPilotState) -> str:
+    """The next node for the remaining plan. Two independent flows run together."""
+    plan = [name for name in (state.get("plan") or []) if name in _FLOWS]
+    step = int(state.get("plan_step") or 0)
+    remaining = plan[step:]
+    if not remaining:
+        return "compose"
+    batch = _independent_prefix(remaining)
+    if len(batch) >= 2:
+        return "parallel_flows"
+    return f"{remaining[0]}_flow"
+
+
+def _independent_prefix(remaining: list[str]) -> list[str]:
+    """Skills and links at the front of the remaining plan."""
+    batch: list[str] = []
+    for name in remaining:
+        if name not in _INDEPENDENT:
+            break
+        batch.append(name)
+    return batch
+
+
 def route_by_intent(state: JobPilotState) -> str:
     """Send a low-confidence or missing intent to clarify. A hit limit ends the run."""
     # תקרה שנפרצה חשובה יותר מניתוב. התשובה כבר מתורגמת
@@ -52,12 +92,12 @@ def route_by_intent(state: JobPilotState) -> str:
     # הרשימה שנבנתה מההבנה קודמת לתווית הבודדת, כשהיא כבר נשמרה
     if name == "chat":
         if planned:
-            return f"{planned[0]}_flow"
+            return next_flow_node(state)
         return "chat"
     if name not in _FLOWS:
         return "clarify"
     if planned:
-        return f"{planned[0]}_flow"
+        return next_flow_node(state)
     return f"{name}_flow"
 
 
@@ -97,11 +137,7 @@ def route_after_advance(state: JobPilotState) -> str:
     """Run the next planned flow. A stop, a limit, or a finished plan goes to compose."""
     if state.get("limit_hit") or state.get("chain_stop"):
         return "compose"
-    plan = [name for name in (state.get("plan") or []) if name in _FLOWS]
-    step = int(state.get("plan_step") or 0)
-    if step < len(plan):
-        return f"{plan[step]}_flow"
-    return "compose"
+    return next_flow_node(state)
 
 
 def route_after_review(state: JobPilotState) -> str:
@@ -110,6 +146,8 @@ def route_after_review(state: JobPilotState) -> str:
         return "respond"
     pending = [name for name in (state.get("review_pending") or []) if name in _FLOWS]
     if pending:
+        if len(_independent_prefix(pending)) >= 2:
+            return "parallel_flows"
         return f"{pending[0]}_flow"
     return "rework"
 

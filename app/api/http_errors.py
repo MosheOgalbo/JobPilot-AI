@@ -9,11 +9,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.deps import error_lang
 from app.errors import (
+    ApplicationNotFoundError,
     ApprovalPendingError,
     ConfigurationError,
     DocumentRejectedError,
     InvalidDecisionsError,
+    InvalidStatusError,
     JobPilotError,
+    MemoryNotFoundError,
     NoPendingApprovalError,
     ProviderUnavailableError,
     RateLimitError,
@@ -25,6 +28,9 @@ from app.i18n.catalog import error_text
 # סטטוס וקוד יציב. המשפט מתורגם לפי השפה של הבקשה
 ERROR_STATUS: dict[type[JobPilotError], tuple[int, str]] = {
     ThreadNotFoundError: (404, "thread_not_found"),
+    ApplicationNotFoundError: (404, "application_not_found"),
+    InvalidStatusError: (422, "invalid_status"),
+    MemoryNotFoundError: (404, "memory_not_found"),
     ApprovalPendingError: (409, "approval_pending"),
     NoPendingApprovalError: (409, "no_pending_approval"),
     InvalidDecisionsError: (409, "invalid_decisions"),

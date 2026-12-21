@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar, Token
 from typing import Any, cast
 
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel
 
-from app.db.memory import memory_preface, session_from_messages
+from app.db.memory import memory_for_prompt, memory_preface, session_from_messages
 from app.errors import JobPilotError
 from app.graph.deps import GraphDeps
 from app.graph.limits import limit_reason, limit_update
@@ -19,20 +20,35 @@ from app.llm.factory import is_light_agent
 from app.llm.provider import call_structured
 from app.prompts.loader import load_prompt
 
-_deps: GraphDeps | None = None
+# כל משימה מחזיקה את הפורטים של הגרף שלה. בניית גרף שני לא דורסת את הראשון
+_deps: ContextVar[GraphDeps | None] = ContextVar("jobpilot_graph_deps", default=None)
 
 
 def bind_deps(deps: GraphDeps) -> None:
-    """Remember the ports for the nodes built with this graph."""
-    global _deps
-    _deps = deps
+    """Remember the ports for the current task. Tests still call this before a node."""
+    _deps.set(deps)
+
+
+def set_deps(deps: GraphDeps) -> Token[GraphDeps | None]:
+    """Bind ports for one graph call. The caller resets the token afterwards."""
+    return _deps.set(deps)
+
+
+def reset_deps(token: Token[GraphDeps | None]) -> None:
+    """Restore the ports that were bound before this graph call."""
+    try:
+        _deps.reset(token)
+    except ValueError:
+        # ביטול זרם עלול לסגור את הגנרטור בהקשר אחר. מאפסים במקום לקרוס
+        _deps.set(None)
 
 
 def deps() -> GraphDeps:
     """The ports bound by ``build_graph``. Tests bind the same object."""
-    if _deps is None:
+    bound = _deps.get()
+    if bound is None:
         raise RuntimeError("graph dependencies were not bound")
-    return _deps
+    return bound
 
 
 def classified_text(state: JobPilotState) -> str:
@@ -133,7 +149,9 @@ def model_messages(state: JobPilotState, prompt_name: str, user_text: str) -> li
     stored = str(state.get("session_summary") or "").strip()
     summary = stored or session_from_messages(list(state.get("messages") or []))
     remembered = state.get("user_memory") or []
-    lines = [str(item) for item in remembered] if isinstance(remembered, list) else []
+    raw_lines = [str(item) for item in remembered] if isinstance(remembered, list) else []
+    # כל צומת מקבל רק את תחומי הזיכרון ששייכים לו
+    lines = memory_for_prompt(raw_lines, prompt_name)
     system = load_prompt(prompt_name, lang)
     if prompt_name == "supervisor":
         # הסף מגיע מההגדרות, לא מספר קשיח בתוך קובץ הפרומפט

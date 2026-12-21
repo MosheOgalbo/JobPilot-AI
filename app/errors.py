@@ -29,6 +29,18 @@ class ThreadNotFoundError(JobPilotError):
     """The thread id was never issued, or its checkpoint is gone."""
 
 
+class ApplicationNotFoundError(JobPilotError):
+    """No tracker row exists for this job id."""
+
+
+class InvalidStatusError(JobPilotError):
+    """The requested tracker status is not one of the allowed values."""
+
+
+class MemoryNotFoundError(JobPilotError):
+    """No stored fact exists for this key."""
+
+
 class InvalidDecisionsError(JobPilotError):
     """The decision does not match the pending action."""
 

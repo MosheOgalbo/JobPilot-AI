@@ -16,6 +16,7 @@ def _clear_settings_cache(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("MODEL_NAME", "offline:demo")
     monkeypatch.setenv("RECORD_RUNS", "false")
     monkeypatch.setenv("LANGSMITH_TRACING", "false")
+    monkeypatch.setenv("ROUTINES_ENABLED", "false")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()

@@ -100,7 +100,8 @@ def _retrieve(query: str, settings: Settings, bank: Chroma) -> EvidenceSearch:
         title = str(metadata.get("section") or "")
         # רק משרה נמדדת גם לפי הכותרת. כותרת בפרופיל לא הופכת פער לניסיון.
         if metadata.get("doc_type") == "job" and title.strip():
-            vectors.append(embedder.embed_query(title))
+            # אותה כותרת לא מוטמעת מחדש בכל חיפוש. המטמון נשבר כשגרסת האוסף משתנה
+            vectors.append(_cached_query(settings, bank, embedder, title))
         score = max(_cosine(query_vector, vector) for vector in vectors)
         if score < settings.rag_similarity_threshold:
             continue

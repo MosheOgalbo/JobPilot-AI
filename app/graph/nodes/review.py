@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.graph.nodes.common import ask, deps, last_user_text
+from app.graph.routing import intent_view, order_plan
 from app.graph.state import JobPilotState
 from app.guardrails.untrusted import wrap_untrusted
 from app.schemas.answer_review import AnswerReview, ReworkReply
@@ -14,7 +15,11 @@ _FLOWS = frozenset({"apply", "skills", "links", "people"})
 
 def review(state: JobPilotState) -> dict[str, Any]:
     """Compare the reading with the answer. A pass ends the turn. One failure sends the work back."""
-    if not deps().settings.answer_review_enabled or state.get("limit_hit") or state.get("skip_reply"):
+    settings = deps().settings
+    if not settings.answer_review_enabled or state.get("limit_hit") or state.get("skip_reply"):
+        return _keep()
+    # שיחה בלי מסלול לא משלמת על בודק נוסף, אלא אם ההגדרה מבקשת זאת במפורש
+    if _plain_chat(state) and not settings.answer_review_plain_chat:
         return _keep()
     answer = str(state.get("answer") or "").strip()
     # אין טקסט לבדוק. כרטיס אישור נעצר לפני הצומת הזה
@@ -55,6 +60,19 @@ def rework(state: JobPilotState) -> dict[str, Any]:
 def _keep() -> dict[str, Any]:
     """Stay with the answer that is already written."""
     return {"review_send_back": False, "review_pending": [], "completed": ["review"]}
+
+
+def _plain_chat(state: JobPilotState) -> bool:
+    """True when this turn was chat only: no planned flow and no tool-backed draft."""
+    parsed = intent_view(state.get("intent"))
+    if parsed is None or parsed[0] != "chat":
+        return False
+    planned = [name for name in (state.get("plan") or []) if name in _FLOWS]
+    if planned:
+        return False
+    done = {str(item) for item in (state.get("completed") or [])}
+    # מסלול שרץ משאיר את שמו ברשימת ההשלמות
+    return not any(name in done or f"{name}_flow" in done for name in _FLOWS)
 
 
 def _brief(state: JobPilotState) -> str:
@@ -116,4 +134,9 @@ def _queue(state: JobPilotState, pending: list[str]) -> dict[str, Any]:
     for name in pending:
         if name not in plan:
             plan.append(name)
-    return {"flow_notes": notes, "plan": plan, "review_pending": pending}
+    step = int(state.get("plan_step") or 0)
+    # מה שכבר רץ נשאר בהתחלה. אחרת plan_step היה מדלג על מסלול חדש
+    finished = plan[:step]
+    rest = order_plan([name for name in plan if name not in finished], has_fits=bool(state.get("job_fits")))
+    queued = order_plan(pending, has_fits=bool(state.get("job_fits")))
+    return {"flow_notes": notes, "plan": [*finished, *rest], "review_pending": queued}

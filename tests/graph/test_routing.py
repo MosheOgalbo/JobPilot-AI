@@ -99,6 +99,11 @@ def test_a_follow_up_is_a_second_flow_and_a_stop_ends_the_plan() -> None:
     assert three == ["apply", "skills", "links"]
     assert build_plan(Intent(intent="chat", confidence=0.9, agents=["links", "skills"])) == ["links", "skills"]
     assert route_by_intent({"intent": {"intent": "chat", "confidence": 0.9}, "plan": ["links"]}) == "links_flow"
+    assert (
+        route_by_intent({"intent": {"intent": "chat", "confidence": 0.9}, "plan": ["links", "skills"]})
+        == "parallel_flows"
+    )
+    assert route_after_advance({"plan": ["links", "skills"], "plan_step": 0}) == "parallel_flows"
 
 
 def test_a_failed_check_runs_a_missing_flow_or_rewrites_once() -> None:

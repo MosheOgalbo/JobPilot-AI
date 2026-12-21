@@ -10,7 +10,7 @@ from app.errors import DocumentRejectedError
 from app.guardrails.evidence_validator import UnknownEvidenceError
 from app.rag.chunking import load_sections
 from app.rag.documents import store_client_document
-from app.rag.ingest import index_jobs, index_profile
+from app.rag.ingest import ensure_jobs_index, index_jobs, index_profile
 from app.rag.retriever import require_current_evidence, search_evidence, search_jobs
 from app.rag.store import JOBS_COLLECTION, open_store
 from app.settings import Settings
@@ -174,6 +174,50 @@ def test_job_postings_are_indexed_apart_from_profile_evidence(tmp_path: Path) ->
     assert titled.company
     evidence = search_evidence("מנהל מערכות מידע בבית חולים", settings)
     assert all(not hit.source.startswith("civil-service#") for hit in evidence.hits)
+
+
+def test_job_titles_are_embedded_once(tmp_path: Path) -> None:
+    """A second job search reuses the cached title vectors."""
+    from app.llm.embeddings import OfflineHashEmbeddings
+
+    settings = _settings(tmp_path)
+    index_jobs(settings)
+    bank = open_store(settings, collection_name=JOBS_COLLECTION)
+    counted = {"titles": 0}
+    original = bank.embeddings.embed_query
+
+    def _count(text: str) -> list[float]:
+        counted["titles"] += 1
+        return original(text)
+
+    bank.embeddings.embed_query = _count  # type: ignore[method-assign]
+    first = search_jobs("Full Stack Python React GenAI", settings, store=bank)
+    after_first = counted["titles"]
+    second = search_jobs("backend engineer", settings, store=bank)
+    assert first.hits
+    assert second.hits or second.status == "missing"
+    # החיפוש השני מטמיע רק את השאילתה החדשה, לא את כל הכותרות
+    assert after_first > 2
+    assert counted["titles"] - after_first == 1
+    del OfflineHashEmbeddings
+
+
+def test_jobs_are_not_reindexed_when_fixtures_are_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A search after a finished index does not rebuild the job chunks."""
+    settings = _settings(tmp_path)
+    first = ensure_jobs_index(settings)
+    calls = {"n": 0}
+    original = index_jobs
+
+    def _wrapped(chosen: Settings) -> int:
+        calls["n"] += 1
+        return original(chosen)
+
+    monkeypatch.setattr("app.rag.ingest.index_jobs", _wrapped)
+    second = ensure_jobs_index(settings)
+    assert first == 20
+    assert second == 0
+    assert calls["n"] == 0
 
 
 def test_profile_rows_are_loaded_once(tmp_path: Path) -> None:
