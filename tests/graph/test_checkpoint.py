@@ -34,6 +34,7 @@ def test_restart_resumes_the_same_thread(tmp_path: Path) -> None:
             return str(done["answer"])
 
     answer = asyncio.run(_go())
-    assert answer == "Draft created for Northwind (not sent)."
+    assert "Draft created for Northwind (not sent)" in answer
+    assert "recipient is empty" in answer
     assert len(writers["gmail_create_draft"].calls) == 1
     assert len(writers["tracker_upsert"].calls) == 1

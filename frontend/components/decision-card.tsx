@@ -57,14 +57,22 @@ export function DecisionCard({
           {issue}
         </p>
       ))}
-      {(pending.actions || []).map((action) => (
-        <div key={action.tool || action.preview} className="flex min-w-0 flex-col gap-2">
-          <p className="text-pretty">{action.preview || action.tool}</p>
-          <code dir="ltr" className="overflow-x-auto text-start text-xs text-muted">
-            {JSON.stringify(action.args || {})}
-          </code>
-        </div>
-      ))}
+      {(pending.actions || []).map((action) => {
+        const recipient = typeof action.args?.to === "string" ? action.args.to : "";
+        return (
+          <div key={action.tool || action.preview} className="flex min-w-0 flex-col gap-2">
+            <p className="text-pretty">{action.preview || action.tool}</p>
+            {action.tool === "gmail_create_draft" ? (
+              <p className="text-pretty text-sm">
+                {recipient ? t("ui.draft_to").replace("{email}", recipient) : t("ui.draft_to_missing")}
+              </p>
+            ) : null}
+            <code dir="ltr" className="overflow-x-auto text-start text-xs text-muted">
+              {JSON.stringify(action.args || {})}
+            </code>
+          </div>
+        );
+      })}
       {(pending.jobs || []).length > 0 ? (
         <div className="flex max-h-[max(12rem,min(24rem,calc(100dvh-26rem)))] flex-col gap-2 overflow-y-auto">
           {(pending.jobs || []).map((job) => {

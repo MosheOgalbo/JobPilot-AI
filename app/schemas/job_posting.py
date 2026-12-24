@@ -18,4 +18,5 @@ class JobPosting(BaseModel):
     location: str = ""
     url: str = ""
     description: str = ""
+    apply_email: str = ""
     source: JobSource

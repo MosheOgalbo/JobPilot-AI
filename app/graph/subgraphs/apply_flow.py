@@ -46,6 +46,8 @@ from app.rag.documents import latest_upload_excerpt
 from app.schemas.application_draft import ApplicationDraft
 from app.schemas.critic_report import CriticReport
 from app.schemas.job_fit import JobFit
+from app.tools.greenhouse import fixture_apply_email
+from app.tools.job_email import posting_apply_email
 
 
 def build_apply_flow() -> CompiledStateGraph[Any, Any, Any, Any]:
@@ -374,10 +376,12 @@ async def approve_draft(state: JobPilotState, config: RunnableConfig) -> dict[st
     del config
     draft = state.get("draft") or {}
     job = _selected(state)
+    # הנמען מגיע מפרטי המשרה. השליחה עצמה נשארת אצל המשתמש
+    recipient = _job_recipient(job)
     gmail_args = {
         "subject": str(draft.get("subject") or ""),
         "body": str(draft.get("body") or ""),
-        "to": "",
+        "to": recipient,
     }
     tracker_args = {
         "job_id": str(draft.get("job_id") or job.get("job_id") or ""),
@@ -406,9 +410,13 @@ async def approve_draft(state: JobPilotState, config: RunnableConfig) -> dict[st
     if any(item["status"] != "executed" for item in outcomes):
         return {"approvals": outcomes, "answer": rejection_answer(state), "completed": ["approve_draft"]}
     company = str(job.get("company") or "the company")
+    if recipient:
+        answer = t("draft.created_to", lang, company=company, email=recipient)
+    else:
+        answer = t("draft.created", lang, company=company)
     return {
         "approvals": outcomes,
-        "answer": t("draft.created", lang, company=company),
+        "answer": answer,
         "completed": ["approve_draft"],
     }
 
@@ -433,6 +441,29 @@ def _compare_stop(state: JobPilotState, fits: list[dict[str, Any]]) -> dict[str,
         "answer": t("summary.fit", language_of(state), company=company, met=met),
         "chain_stop": True,
     }
+
+
+def _job_recipient(job: dict[str, Any]) -> str:
+    """Apply address from the selected opening, or from the same id on the job board."""
+    found = posting_apply_email(str(job.get("apply_email") or ""), str(job.get("description") or ""))
+    if found:
+        return found
+    job_id = str(job.get("job_id") or "")
+    if not job_id:
+        return ""
+    # משרה מ-RAG לא תמיד נושאת את השדה. מחפשים אותו ברשימת הלוח לפי אותו מזהה
+    on_board = False
+    for item in deps().list_jobs():
+        if str(item.get("job_id") or "") == job_id:
+            on_board = True
+            found = posting_apply_email(str(item.get("apply_email") or ""), str(item.get("description") or ""))
+            if found:
+                return found
+    # משרה שכבר על הלוח לא מקבלת כתובת מקובץ דוגמה עם אותו מזהה
+    if on_board:
+        return ""
+    # הלוח החי לא כולל את משרות הדוגמה. הכתובת נשארת בקובץ המקומי
+    return fixture_apply_email(job_id)
 
 
 def _selected(state: JobPilotState) -> dict[str, Any]:
@@ -621,6 +652,7 @@ def _jobs_from_rag(jobs: list[dict[str, Any]], query: str) -> list[dict[str, Any
                 "company": company,
                 "url": "",
                 "source": "rag",
+                "apply_email": posting_apply_email(fixture_apply_email(job_id), text),
                 "description": text if "<<<UNTRUSTED" in text else wrap_untrusted("job_posting", text),
             }
         )
@@ -654,6 +686,7 @@ def _jobs_from_web(query: str) -> list[dict[str, Any]]:
                 "company": host,
                 "url": url,
                 "source": provider,
+                "apply_email": posting_apply_email("", snippet),
                 "description": snippet if "<<<UNTRUSTED" in snippet else wrap_untrusted(provider, snippet),
             }
         )

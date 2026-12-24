@@ -7,6 +7,7 @@
       "title": "Backend engineer",
       "location": {"name": "Tel Aviv"},
       "absolute_url": "https://example.invalid/northwind/1001",
+      "apply_email": "jobs@northwind.example",
       "content": "<p>Fictional opening. Python and Docker. This is not a real employer.</p>"
     }
   ]

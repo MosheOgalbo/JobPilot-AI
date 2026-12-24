@@ -7,6 +7,7 @@
       "title": "מפתח/ת Full Stack",
       "company": "סטודיו דוגמה",
       "location": {"name": "תל אביב"},
+      "apply_email": "apply@studio.example",
       "content": "משרת דוגמה לבדיקת RAG. אין כאן מעסיק אמיתי. Full Stack Developer. Python, React, TypeScript, FastAPI. GenAI. מקום: תל אביב. בניית שירותי צד שרת וממשק."
     },
     {
@@ -14,6 +15,7 @@
       "title": "מהנדס/ת Backend",
       "company": "מעבדת דוגמה",
       "location": {"name": "חיפה"},
+      "apply_email": "apply@lab.example",
       "content": "משרת דוגמה לבדיקת RAG. אין כאן מעסיק אמיתי. Backend engineer. Python, PostgreSQL, Docker, FastAPI. מקום: חיפה. פיתוח שירותים ומסדי נתונים."
     },
     {
@@ -21,6 +23,7 @@
       "title": "מפתח/ת Frontend",
       "company": "סטודיו דוגמה",
       "location": {"name": "ירושלים"},
+      "apply_email": "apply@studio.example",
       "content": "משרת דוגמה לבדיקת RAG. אין כאן מעסיק אמיתי. Frontend developer. React, TypeScript, Next.js. מקום: ירושלים. ממשקי משתמש למוצר תוכנה."
     },
     {
@@ -28,6 +31,7 @@
       "title": "מהנדס/ת GenAI",
       "company": "מעבדת דוגמה",
       "location": {"name": "הרצליה"},
+      "apply_email": "apply@lab.example",
       "content": "משרת דוגמה לבדיקת RAG. אין כאן מעסיק אמיתי. GenAI engineer. Python, LangGraph, RAG, FastAPI. מקום: הרצליה. סוכנים ושליפת ראיות."
     },
     {
@@ -35,6 +39,7 @@
       "title": "מפתח/ת Full Stack .NET",
       "company": "סטודיו דוגמה",
       "location": {"name": "באר שבע"},
+      "apply_email": "apply@studio.example",
       "content": "משרת דוגמה לבדיקת RAG. אין כאן מעסיק אמיתי. Full Stack Developer. .NET, React, TypeScript, C#. מקום: באר שבע. מערכות ווב מלאות."
     },
     {
@@ -42,6 +47,7 @@
       "title": "מפתח/ת תוכנה",
       "company": "מעבדת דוגמה",
       "location": {"name": "רמת גן"},
+      "apply_email": "apply@lab.example",
       "content": "משרת דוגמה לבדיקת RAG. אין כאן מעסיק אמיתי. Software engineer. Node.js, TypeScript, React, PostgreSQL. מקום: רמת גן. פיתוח מוצר מקצה לקצה."
     }
   ]

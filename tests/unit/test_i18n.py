@@ -36,6 +36,25 @@ def test_translation_fills_parameters() -> None:
     assert "not sent" in t("draft.created", "en", company="JFrog")
 
 
+def test_approval_copy_says_a_draft_is_saved() -> None:
+    """The screen says approval stores a draft. It does not imply that mail then goes out."""
+    # הניסוח הישן נשמע כאילו אחרי אישור המייל נשלח
+    he_subtitle = t("ui.subtitle", "he")
+    en_subtitle = t("ui.subtitle", "en")
+    he_capabilities = t("chat.capabilities", "he")
+    en_capabilities = t("chat.capabilities", "en")
+    assert "האישור שומר טיוטה" in he_subtitle
+    assert "Approval saves a draft" in en_subtitle
+    assert "jobs@northwind.example" in t("draft.created_to", "en", company="Northwind", email="jobs@northwind.example")
+    assert "לא נשלחה" in t("draft.created_to", "he", company="Northwind", email="jobs@northwind.example")
+    assert "בלי אישור" not in he_subtitle
+    assert "without approval" not in en_subtitle
+    assert "שומר טיוטות בלבד" in he_capabilities
+    assert "only save drafts" in en_capabilities
+    assert "בלי אישור" not in he_capabilities
+    assert "without your approval" not in en_capabilities
+
+
 def test_missing_key_raises() -> None:
     """A typo in a key is an error, not a blank label."""
     with pytest.raises(KeyError):

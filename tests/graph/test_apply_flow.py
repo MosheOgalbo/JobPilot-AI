@@ -34,7 +34,9 @@ def test_apply_pauses_before_any_write_and_approve_writes_once() -> None:
         assert writers["gmail_create_draft"].calls == []
         assert writers["tracker_upsert"].calls == []
         done = await graph.ainvoke(Command(resume={"type": "approve"}), config)
-        assert done["answer"] == "Draft created for Northwind (not sent)."
+        assert "Draft created for Northwind (not sent)" in done["answer"]
+        assert "recipient is empty" in done["answer"]
+        assert writers["gmail_create_draft"].calls[0]["to"] == ""
         assert len(writers["gmail_create_draft"].calls) == 1
         assert len(writers["tracker_upsert"].calls) == 1
         assert "approval_id" in writers["gmail_create_draft"].calls[0]
@@ -287,6 +289,7 @@ def test_a_rag_opening_keeps_the_indexed_title() -> None:
     assert result["jobs"][0]["title"] == "מפתח/ת Full Stack"
     assert result["jobs"][0]["company"] == "סטודיו דוגמה"
     assert result["jobs"][0]["job_id"] == "dev101"
+    assert result["jobs"][0]["apply_email"] == "apply@studio.example"
 
 
 def test_a_short_board_drops_openings_that_share_no_words() -> None:
@@ -367,6 +370,7 @@ def test_flat_edit_updates_the_draft_only() -> None:
         {"type": "edit", "args": {"subject": "Edited subject", "body": "Edited body text."}},
     )
     assert writers["gmail_create_draft"].calls[0]["subject"] == "Edited subject"
+    assert writers["gmail_create_draft"].calls[0]["to"] == ""
     assert writers["tracker_upsert"].calls[0]["status"] == "draft_created"
     assert writers["tracker_upsert"].calls[0]["job_id"] == "1001"
 
@@ -477,6 +481,96 @@ def test_labeled_sentences_ignore_a_fact_that_is_only_in_the_body() -> None:
     assert stored["body"] == "I built Python services. I would like the role."
     assert "team of 12" not in stored["body"]
     assert stored["claims"] == [{"sentence": "I built Python services.", "evidence_ids": ["ev-1"]}]
+
+
+def test_approve_puts_the_job_email_on_the_draft() -> None:
+    """The approved draft is addressed to the job. The tool still only creates a draft."""
+    opening = {
+        "job_id": "1001",
+        "title": "Backend engineer",
+        "company": "Northwind",
+        "location": "Tel Aviv",
+        "description": "Backend role with FastAPI.",
+        "apply_email": "jobs@northwind.example",
+        "source": "fixture",
+    }
+    ports, writers = deps_for(intent("apply"), fit(), draft(), critic(True), list_jobs=lambda: [opening])
+    _paused, pending, done = run(
+        ports,
+        "Find a backend job",
+        {"type": "select", "job_id": "1001"},
+        {"type": "approve"},
+    )
+    writes = pending["__interrupt__"][0].value["writes"]
+    gmail = next(item for item in writes if item["tool"] == "gmail_create_draft")
+    assert gmail["args"]["to"] == "jobs@northwind.example"
+    assert writers["gmail_create_draft"].calls[0]["to"] == "jobs@northwind.example"
+    assert "jobs@northwind.example" in done["answer"]
+    assert "not sent" in done["answer"].lower()
+    assert all("send" not in name for name in writers)
+
+
+def test_rag_opening_uses_the_fixture_email_when_the_board_lacks_it() -> None:
+    """A sample role from the index still drafts to the address stored on that job file."""
+    board = {
+        "job_id": "9",
+        "title": "Physician",
+        "company": "Board",
+        "location": "Haifa",
+        "description": "Ward role.",
+        "source": "greenhouse",
+    }
+    ports, writers = deps_for(
+        intent("apply"),
+        fit(),
+        draft(),
+        critic(True),
+        list_jobs=lambda: [board],
+        search_jobs=lambda _query: [
+            {
+                "source": "dev-roles#dev102",
+                "text": "Backend engineer. Python.",
+                "evidence_id": "abc",
+                "section": "Backend engineer",
+                "company": "Sample lab",
+            }
+        ],
+    )
+    # הלוח החי לא מחזיק את משרת הדוגמה. הכתובת מגיעה מקובץ המשרה
+    _paused, pending, done = run(
+        ports,
+        "Find a backend job",
+        {"type": "select", "job_id": "dev102"},
+        {"type": "approve"},
+    )
+    writes = pending["__interrupt__"][0].value["writes"]
+    gmail = next(item for item in writes if item["tool"] == "gmail_create_draft")
+    assert gmail["args"]["to"] == "apply@lab.example"
+    assert writers["gmail_create_draft"].calls[0]["to"] == "apply@lab.example"
+    assert "apply@lab.example" in done["answer"]
+    assert "not sent" in done["answer"].lower()
+    assert all("send" not in name for name in writers)
+
+
+def test_edit_keeps_the_job_email_when_only_the_letter_changes() -> None:
+    """A subject edit does not wipe the recipient taken from the job."""
+    opening = {
+        "job_id": "1001",
+        "title": "Backend engineer",
+        "company": "Northwind",
+        "location": "Tel Aviv",
+        "description": "Backend role with FastAPI.",
+        "apply_email": "jobs@northwind.example",
+        "source": "fixture",
+    }
+    ports, writers = deps_for(intent("apply"), fit(), draft(), critic(True), list_jobs=lambda: [opening])
+    run(
+        ports,
+        "Find a backend job",
+        {"type": "select", "job_id": "1001"},
+        {"type": "edit", "args": {"subject": "Edited subject", "body": "Edited body text."}},
+    )
+    assert writers["gmail_create_draft"].calls[0]["to"] == "jobs@northwind.example"
 
 
 def test_fit_slots_leave_calls_for_the_draft() -> None:

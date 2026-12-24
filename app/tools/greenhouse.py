@@ -12,6 +12,7 @@ from app.guardrails.untrusted import wrap_untrusted
 from app.schemas.job_posting import JobPosting
 from app.settings import Settings
 from app.tools.faults import raise_if_planned
+from app.tools.job_email import posting_apply_email
 
 _FIXTURES = Path(__file__).resolve().parents[2] / "data" / "fixtures" / "jobs"
 _ATTEMPTS = 3
@@ -23,6 +24,16 @@ class Opening:
 
     board_token: str
     posting: JobPosting
+
+
+def fixture_apply_email(job_id: str) -> str:
+    """Apply address stored on a sample opening. Empty when that file has none."""
+    wanted = str(job_id)
+    # האינדקס שומר רק את תוכן המשרה. הכתובת נשארת בשדה של קובץ הדוגמה
+    for item in _fixtures():
+        if item.posting.job_id == wanted:
+            return item.posting.apply_email
+    return ""
 
 
 def list_all_openings(settings: Settings) -> list[dict[str, object]]:
@@ -85,6 +96,10 @@ def _fixtures() -> list[Opening]:
                         location=_location(job.get("location")),
                         url=str(job.get("absolute_url") or ""),
                         description=str(job.get("content") or ""),
+                        apply_email=posting_apply_email(
+                            str(job.get("apply_email") or ""),
+                            str(job.get("content") or ""),
+                        ),
                         source="fixture",
                     ),
                 )
@@ -115,6 +130,7 @@ def _live_boards(settings: Settings) -> list[Opening]:
                         location=_location(job.get("location")),
                         url=str(job.get("absolute_url") or ""),
                         description=str(job.get("content") or ""),
+                        apply_email=posting_apply_email("", str(job.get("content") or "")),
                         source="greenhouse",
                     ),
                 )
@@ -155,6 +171,7 @@ def _public(item: Opening) -> dict[str, object]:
         "company": posting.company,
         "location": posting.location,
         "url": posting.url,
+        "apply_email": posting.apply_email,
         "source": posting.source,
         "board_token": item.board_token,
         "description": wrap_untrusted("greenhouse", posting.description),

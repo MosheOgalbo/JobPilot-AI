@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from app.guardrails.untrusted import wrap_untrusted
 from app.schemas.job_posting import JobPosting
 from app.tools.faults import raise_if_planned
+from app.tools.job_email import posting_apply_email
 
 
 def parse_job_description(text: str) -> dict[str, object]:
@@ -28,6 +29,10 @@ def parse_job_description(text: str) -> dict[str, object]:
             location=str(fields.get("location") or ""),
             url=str(fields.get("url") or ""),
             description=wrap_untrusted("pasted", description),
+            apply_email=posting_apply_email(
+                str(fields.get("apply_email") or fields.get("email") or ""),
+                description,
+            ),
             source="fixture",
         )
     except ValidationError:

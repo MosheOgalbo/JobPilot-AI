@@ -15,6 +15,7 @@ from app.guardrails.pii import redact_pii
 from app.i18n.catalog import Lang, approval_label, t
 from app.mcp.approval_token import business_args, issue_approval
 from app.schemas.outreach_draft import OutreachDraft
+from app.tools.job_email import clean_email
 
 _TRACKER_STATUS = frozenset({"shortlisted", "draft_created", "applied_manually", "interview", "rejected", "offer"})
 
@@ -36,7 +37,10 @@ def validate_edited_args(tool_name: str, args: dict[str, Any]) -> dict[str, Any]
         body = str(args.get("body") or "").strip()
         if len(subject) < 3 or len(body) < 10:
             raise ValueError("edited draft is too short")
-        return {"subject": subject, "body": body, "to": str(args.get("to") or "")}
+        recipient = str(args.get("to") or "").strip()
+        if recipient and not clean_email(recipient):
+            raise ValueError("edited recipient is not an email")
+        return {"subject": subject, "body": body, "to": recipient}
     if tool_name == "tracker_upsert":
         status = str(args.get("status") or "")
         if status not in _TRACKER_STATUS:
@@ -86,6 +90,9 @@ async def approved_write_call(
         if edited is not None:
             try:
                 final_args = validate_edited_args(tool_name, edited)
+                # עריכת נושא וגוף לא מוחקת נמען שהמשתמש כבר ראה בכרטיס
+                if tool_name == "gmail_create_draft" and "to" not in edited:
+                    final_args["to"] = str(args.get("to") or "")
             except (ValidationError, ValueError):
                 _audit(state, tool_name, args, "refused", None, "edit failed validation")
                 return {"tool": tool_name, "status": "rejected"}
